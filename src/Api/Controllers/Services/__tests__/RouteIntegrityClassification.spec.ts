@@ -112,6 +112,29 @@ describe('Route-flagged canonical rule: SQL encodes every spec scenario', () => 
     expect(allSql).toContain(`status = 'terminated'`)
   })
 
+  it('aggregateRouteIntegrity() builds guarded FILTER/SUM attributes for the route-spike metrics', async () => {
+    ;(ServiceHistoryRecord.findAll as jest.Mock).mockResolvedValue([])
+
+    await repository.aggregateRouteIntegrity({ from: 1, to: 2 })
+
+    const callArg = (ServiceHistoryRecord.findAll as jest.Mock).mock.calls[0][0]
+    const attributeLabels = (callArg.attributes as any[]).map((attr) =>
+      Array.isArray(attr) ? attr[1] : attr
+    )
+    const allSql = collectLiteralStrings(callArg.attributes).join(' | ')
+
+    expect(attributeLabels).toEqual(
+      expect.arrayContaining(['spike_trips', 'spike_excess_m', 'mock_trips'])
+    )
+    // spike_trips / mock_trips are guarded-cast FILTER counts; spike_excess_m
+    // is a guarded-cast SUM, coalesced so an all-zero group never nulls out.
+    expect(allSql).toContain(`metadata->'route_quality'->>'spikes'`)
+    expect(allSql).toContain(`metadata->'route_quality'->>'spike_excess_m'`)
+    expect(allSql).toContain(`metadata->'route_quality'->'client'->>'mock'`)
+    expect(allSql).toContain('COUNT(*) FILTER (WHERE')
+    expect(allSql).toContain('COALESCE(SUM(')
+  })
+
   it('the guarded numeric regex matches real numbers and rejects non-numeric text without throwing', async () => {
     ;(ServiceHistoryRecord.findAll as jest.Mock).mockResolvedValue([])
 
@@ -151,6 +174,20 @@ describe('Route-flagged canonical rule: SQL encodes every spec scenario', () => 
     expect(allSql).toContain('<= 0')
   })
 
+  it('listPage({ routeIntegrity: "spikes" }) filters on the measured-spike-only rule text, excluding mock-only trips', async () => {
+    ;(ServiceHistoryRecord.findAll as jest.Mock).mockResolvedValue([])
+
+    await repository.listPage({ routeIntegrity: 'spikes' })
+
+    const callArg = (ServiceHistoryRecord.findAll as jest.Mock).mock.calls[0][0]
+    const allSql = collectLiteralStrings(callArg.where).join(' | ')
+
+    expect(allSql).toContain(`metadata->'route_quality'->>'spikes'`)
+    expect(allSql).not.toContain(`metadata->'route_quality'->'client'->>'mock'`)
+    expect(allSql).toContain('> 0')
+    expect(allSql).toContain(`~ '^-?[0-9]+(\\.[0-9]+)?$'`)
+  })
+
   it('listPage() without routeIntegrity leaves the where clause unchanged (history behavior preserved)', async () => {
     ;(ServiceHistoryRecord.findAll as jest.Mock).mockResolvedValue([])
 
@@ -182,8 +219,22 @@ describe('aggregateRouteIntegrity(): row mapping, ranking, and ratio format', ()
 
   it('preserves the DB-provided ranking order in the mapped output', async () => {
     ;(ServiceHistoryRecord.findAll as jest.Mock).mockResolvedValue([
-      { driver_id: 'drv-a', total_trips: '10', flagged_trips: '7' },
-      { driver_id: 'drv-b', total_trips: '20', flagged_trips: '2' },
+      {
+        driver_id: 'drv-a',
+        total_trips: '10',
+        flagged_trips: '7',
+        spike_trips: '0',
+        spike_excess_m: '0',
+        mock_trips: '0',
+      },
+      {
+        driver_id: 'drv-b',
+        total_trips: '20',
+        flagged_trips: '2',
+        spike_trips: '0',
+        spike_excess_m: '0',
+        mock_trips: '0',
+      },
     ])
 
     const result = await repository.aggregateRouteIntegrity({ from: 1, to: 2 })
@@ -194,13 +245,64 @@ describe('aggregateRouteIntegrity(): row mapping, ranking, and ratio format', ()
       total_trips: 10,
       flagged_trips: 7,
       flagged_ratio: 0.7,
+      spike_trips: 0,
+      spike_excess_m: 0,
+      mock_trips: 0,
     })
     expect(result[1]).toEqual({
       driver_id: 'drv-b',
       total_trips: 20,
       flagged_trips: 2,
       flagged_ratio: 0.1,
+      spike_trips: 0,
+      spike_excess_m: 0,
+      mock_trips: 0,
     })
+  })
+
+  it('includes spike_trips, spike_excess_m, and mock_trips alongside the unchanged flagged/total counts', async () => {
+    ;(ServiceHistoryRecord.findAll as jest.Mock).mockResolvedValue([
+      {
+        driver_id: 'drv-outlier',
+        total_trips: '70',
+        flagged_trips: '3',
+        spike_trips: '58',
+        spike_excess_m: '144000',
+        mock_trips: '4',
+      },
+    ])
+
+    const [row] = await repository.aggregateRouteIntegrity({ from: 1, to: 2 })
+
+    expect(row).toEqual({
+      driver_id: 'drv-outlier',
+      total_trips: 70,
+      flagged_trips: 3,
+      flagged_ratio: 3 / 70,
+      spike_trips: 58,
+      spike_excess_m: 144000,
+      mock_trips: 4,
+    })
+  })
+
+  it('defaults spike_trips, spike_excess_m, and mock_trips to 0 when a driver predates the measurement, keeping total_trips', async () => {
+    ;(ServiceHistoryRecord.findAll as jest.Mock).mockResolvedValue([
+      {
+        driver_id: 'drv-legacy',
+        total_trips: '12',
+        flagged_trips: '0',
+        spike_trips: '0',
+        spike_excess_m: '0',
+        mock_trips: '0',
+      },
+    ])
+
+    const [row] = await repository.aggregateRouteIntegrity({ from: 1, to: 2 })
+
+    expect(row.total_trips).toBe(12)
+    expect(row.spike_trips).toBe(0)
+    expect(row.spike_excess_m).toBe(0)
+    expect(row.mock_trips).toBe(0)
   })
 
   it('flagged_ratio is a [0,1] float, not a 0-100 percentage', async () => {

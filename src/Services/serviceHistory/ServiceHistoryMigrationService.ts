@@ -4,11 +4,14 @@ import timezone from 'dayjs/plugin/timezone'
 import { Op } from 'sequelize'
 import Service from '../../Models/Service'
 import { ServiceInterface } from '../../Interfaces/ServiceInterface'
+import { Metadata, RouteQuality } from '../../Interfaces/Metadata'
 import ServiceHistoryRecord from '../../Models/ServiceHistoryRecord'
 import ServiceMetricsDailyRepository from '../../Repositories/ServiceMetricsDailyRepository'
 import ServiceRepository from '../../Repositories/ServiceRepository'
 import ChatIdHelper from '../../Helpers/ChatIdHelper'
 import VehicleRepository from '../../Repositories/VehicleRepository'
+import measureRouteSpikes from '../../Helpers/RouteSpikeHelper'
+import sanitizeClientRouteQuality from '../../Helpers/RouteQualityHelper'
 
 dayjs.extend(utc)
 dayjs.extend(timezone)
@@ -184,6 +187,7 @@ class ServiceHistoryMigrationService {
   ): Omit<ServiceInterface, 'client_completed_services_count'> {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { client_completed_services_count, ...persist } = service
+    const metadata = persist.metadata ?? {}
     return {
       id: persist.id,
       status: persist.status,
@@ -193,7 +197,10 @@ class ServiceHistoryMigrationService {
       name: persist.name,
       comment: persist.comment ?? null,
       amount: persist.amount ?? null,
-      metadata: persist.metadata ?? {},
+      metadata:
+        persist.status === Service.STATUS_TERMINATED
+          ? { ...metadata, route_quality: this.measureRouteQuality(metadata) }
+          : metadata,
       driver_id: persist.driver_id ?? null,
       client_id: ChatIdHelper.toCanonicalClientId(persist.client_id),
       wp_client_id: persist.wp_client_id ?? null,
@@ -205,6 +212,30 @@ class ServiceHistoryMigrationService {
       terminated_by: persist.terminated_by ?? null,
       vehicle_id: persist.vehicle_id ?? null,
       deducted_value: Number(persist.metadata?.discount ?? 0),
+    }
+  }
+
+  /**
+   * Server-side spike measurement at history finalize (design.md D6): never
+   * trusts the route or the client-reported counters, and any failure falls
+   * back to the sanitized client counters (or undefined) rather than
+   * throwing, so it can never block recording the trip.
+   */
+  private measureRouteQuality(metadata: Metadata): RouteQuality | undefined {
+    const client = sanitizeClientRouteQuality(metadata.route_quality?.client)
+
+    let measurement
+    try {
+      measurement = measureRouteSpikes(metadata.route)
+    } catch {
+      measurement = null
+    }
+
+    if (!measurement && !client) return undefined
+
+    return {
+      ...(measurement ?? {}),
+      ...(client ? { client } : {}),
     }
   }
 }

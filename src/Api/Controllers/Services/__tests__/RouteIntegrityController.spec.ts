@@ -152,7 +152,11 @@ describe('GET /services/route-integrity', () => {
       expect(body.data.rows).toEqual(rows)
       expect(body.data.rows[0].driver_id).toBe('drv-a')
       expect(body.data.rows[1].driver_id).toBe('drv-b')
-      expect(mockAggregateRouteIntegrity).toHaveBeenCalledWith({ from: 1, to: 2, driverId: undefined })
+      expect(mockAggregateRouteIntegrity).toHaveBeenCalledWith({
+        from: 1,
+        to: 2,
+        driverId: undefined,
+      })
     })
 
     it('threads an optional driverId through to the repository', async () => {
@@ -172,7 +176,11 @@ describe('GET /services/route-integrity', () => {
         { driver_id: 'drv-a', total_trips: 10, flagged_trips: 7, flagged_ratio: 0.7 },
       ])
 
-      const { body } = await get(server, '/services/route-integrity?from=1&to=2', VALID_AUTH_HEADERS)
+      const { body } = await get(
+        server,
+        '/services/route-integrity?from=1&to=2',
+        VALID_AUTH_HEADERS
+      )
 
       const ratio = body.data.rows[0].flagged_ratio
       expect(typeof ratio).toBe('number')
@@ -240,5 +248,29 @@ describe('GET /services/history — routeIntegrity filter combination', () => {
 
     const callArg = mockListPage.mock.calls[0][0]
     expect(callArg.routeIntegrity).toBeUndefined()
+  })
+
+  it('threads routeIntegrity=spikes, driverId, and cursor pagination through to listPage', async () => {
+    mockListPage.mockResolvedValue([])
+    mockCount.mockResolvedValue(0)
+
+    await get(
+      server,
+      '/services/history?from=1&to=100&driverId=drv-1&routeIntegrity=spikes&perPage=5&direction=next&cursorCreated=50&cursorId=svc-9',
+      VALID_AUTH_HEADERS
+    )
+
+    expect(mockListPage).toHaveBeenCalledTimes(1)
+    const callArg = mockListPage.mock.calls[0][0]
+    expect(callArg).toMatchObject({
+      from: 1,
+      to: 100,
+      driverId: 'drv-1',
+      routeIntegrity: 'spikes',
+      perPage: 5,
+      direction: 'next',
+      cursorCreated: 50,
+      cursorId: 'svc-9',
+    })
   })
 })

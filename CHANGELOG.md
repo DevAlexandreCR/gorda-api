@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `measureRouteSpikes` (`RouteSpikeHelper`) to detect out-and-back GPS spikes in a trip route and measure the distance they add, and `sanitizeClientRouteQuality` (`RouteQualityHelper`) to validate the driver app's own route-quality counters. `ServiceHistoryMigrationService.buildHistoryPayload` now measures a terminated trip's route and stores `route_quality.{spikes, spike_excess_m}` plus the sanitized client counters on the history record, without ever failing the upsert. `DriverAppController`'s deferred self-service terminate (`/me/services`) accepts an optional `route_quality.client` and writes it to RTDB metadata when valid. The route-integrity aggregation (`ServiceHistoryController`) now surfaces `spike_trips`, `spike_excess_m`, and `mock_trips` per driver; the `routeIntegrity=spikes` history listing returns only trips with a measured spike, matching the aggregation's `spike_trips` count.
+
 ## [2.1.2(2026-10-16)](https://github.com/DevAlexandreCR/gorda-api/compare/2.1.2...2.1.1)
 
 ### Added

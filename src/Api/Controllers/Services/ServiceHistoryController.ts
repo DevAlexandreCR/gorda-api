@@ -27,8 +27,12 @@ controller.get('/history', async (req: Request, res: Response) => {
       typeof req.query.cursorId === 'string' && req.query.cursorId.length > 0
         ? req.query.cursorId
         : undefined
-    const routeIntegrity: 'flagged' | undefined =
-      req.query.routeIntegrity === 'flagged' ? 'flagged' : undefined
+    const routeIntegrity: 'flagged' | 'spikes' | undefined =
+      req.query.routeIntegrity === 'flagged'
+        ? 'flagged'
+        : req.query.routeIntegrity === 'spikes'
+          ? 'spikes'
+          : undefined
     const origin =
       typeof req.query.origin === 'string' && VALID_ORIGINS.includes(req.query.origin)
         ? req.query.origin

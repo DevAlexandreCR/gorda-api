@@ -41,6 +41,38 @@ const ROUTE_FLAGGED_SQL = `
   )
 `
 
+/**
+ * Guarded numeric cast for a JSONB `->>` text extraction (design.md D7),
+ * same regex-guard pattern as TRIP_DISTANCE_SQL: missing, non-numeric, and
+ * negative values all resolve to 0 instead of aborting the query.
+ */
+function guardedNumericCastSql(jsonTextExpr: string): string {
+  return `
+    CASE
+      WHEN ${jsonTextExpr} ~ '^-?[0-9]+(\\.[0-9]+)?$'
+      THEN (${jsonTextExpr})::numeric
+      ELSE 0
+    END
+  `
+}
+
+const SPIKE_COUNT_SQL = guardedNumericCastSql(`metadata->'route_quality'->>'spikes'`)
+const SPIKE_EXCESS_M_SQL = guardedNumericCastSql(`metadata->'route_quality'->>'spike_excess_m'`)
+const CLIENT_MOCK_SQL = guardedNumericCastSql(`metadata->'route_quality'->'client'->>'mock'`)
+
+/**
+ * Per-trip spike rule (design.md D7, spec "Drill-down lists a driver's trips
+ * with spikes"): a trip counts only when the server measured at least one
+ * out-and-back spike. Mock-provider rejections are reported separately as
+ * `mock_trips` in the aggregation and never widen this listing, so the
+ * "Spike trips" count the operator clicks in the admin report always matches
+ * the rows the drill-down returns. Trips without a route_quality measurement
+ * resolve the guarded cast to 0 and are excluded. Shared, as raw SQL, by the
+ * aggregation's `spike_trips` FILTER and the history listing filter so they
+ * can never disagree.
+ */
+const SPIKE_TRIP_SQL = `(${SPIKE_COUNT_SQL}) > 0`
+
 type HistoryFilters = {
   from?: number
   to?: number
@@ -57,7 +89,7 @@ type HistoryFilters = {
   direction?: 'next' | 'prev'
   cursorCreated?: number
   cursorId?: string
-  routeIntegrity?: 'flagged'
+  routeIntegrity?: 'flagged' | 'spikes'
   /**
    * Client-scoped completed-service counts (trust signal endpoints) must
    * exclude `origin='driver'` so a self-service trip, keyed by the driver's
@@ -78,6 +110,9 @@ type RouteIntegrityMetric = {
   total_trips: number
   flagged_trips: number
   flagged_ratio: number
+  spike_trips: number
+  spike_excess_m: number
+  mock_trips: number
 }
 
 class ServiceHistoryRepository {
@@ -210,6 +245,9 @@ class ServiceHistoryRepository {
         'driver_id',
         [literal('COUNT(*)'), 'total_trips'],
         [literal(`COUNT(*) FILTER (WHERE ${ROUTE_FLAGGED_SQL})`), 'flagged_trips'],
+        [literal(`COUNT(*) FILTER (WHERE ${SPIKE_TRIP_SQL})`), 'spike_trips'],
+        [literal(`COALESCE(SUM(${SPIKE_EXCESS_M_SQL}), 0)`), 'spike_excess_m'],
+        [literal(`COUNT(*) FILTER (WHERE (${CLIENT_MOCK_SQL}) > 0)`), 'mock_trips'],
       ],
       where,
       group: ['driver_id'],
@@ -225,6 +263,9 @@ class ServiceHistoryRepository {
         total_trips: totalTrips,
         flagged_trips: flaggedTrips,
         flagged_ratio: totalTrips > 0 ? flaggedTrips / totalTrips : 0,
+        spike_trips: Number(row.spike_trips),
+        spike_excess_m: Number(row.spike_excess_m),
+        mock_trips: Number(row.mock_trips),
       }
     })
   }
@@ -261,6 +302,8 @@ class ServiceHistoryRepository {
 
     if (filters.routeIntegrity === 'flagged') {
       andWhere.push(this.routeFlaggedCondition() as unknown as WhereOptions<any>)
+    } else if (filters.routeIntegrity === 'spikes') {
+      andWhere.push(literal(SPIKE_TRIP_SQL) as unknown as WhereOptions<any>)
     }
 
     if (filters.excludeDriverOrigin) {

@@ -1,3 +1,18 @@
+export type ClientRouteQualityCounters = {
+  counted: number
+  mock: number
+  accuracy: number
+  stale: number
+  speed: number
+  spike: number
+}
+
+export type RouteQuality = {
+  spikes?: number
+  spike_excess_m?: number
+  client?: ClientRouteQualityCounters
+}
+
 export type Metadata = {
   arrived_at?: number | null
   start_trip_at?: number | null
@@ -8,4 +23,5 @@ export type Metadata = {
   trip_distance?: number | null
   trip_multiplier?: number | null
   deferred?: boolean | null
+  route_quality?: RouteQuality | null
 }
