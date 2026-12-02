@@ -202,7 +202,8 @@ class MonthlyPaymentRepository {
       note: plain.note ?? null,
       created_at: Number(plain.created_at),
       status: plain.status,
-      voidedAt: plain.voidedAt !== null && plain.voidedAt !== undefined ? Number(plain.voidedAt) : null,
+      voidedAt:
+        plain.voidedAt !== null && plain.voidedAt !== undefined ? Number(plain.voidedAt) : null,
       voidedByUid: plain.voidedByUid ?? null,
       voidedByName: plain.voidedByName ?? null,
       voidReason: plain.voidReason ?? null,

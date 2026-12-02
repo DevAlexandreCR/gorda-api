@@ -18,7 +18,8 @@ import ChatIdHelper from '../../../Helpers/ChatIdHelper'
 import { resolveDriverCurrentVehicle } from '../../../Services/drivers/DriverVehicleResolver'
 import { ServiceInterface } from '../../../Interfaces/ServiceInterface'
 import { PlaceInterface } from '../../../Interfaces/PlaceInterface'
-import { Metadata } from '../../../Interfaces/Metadata'
+import { Metadata, ClientRouteQualityCounters } from '../../../Interfaces/Metadata'
+import sanitizeClientRouteQuality from '../../../Helpers/RouteQualityHelper'
 
 dayjs.extend(utc)
 dayjs.extend(timezone)
@@ -413,6 +414,7 @@ type DeferredPlan = {
   tripFee?: number
   tripDistance?: number
   route?: string | null
+  routeQualityClient?: ClientRouteQualityCounters
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -468,9 +470,22 @@ function validateDeferredPayload(
     return { ok: false, reason: 'invalid_trip_distance' }
   }
 
+  // route_quality is optional and never affects acceptance of the payload (design.md D5):
+  // a missing or malformed counters object is simply dropped, not rejected.
+  const routeQualityClient = sanitizeClientRouteQuality(body?.route_quality?.client)
+
   return {
     ok: true,
-    plan: { createdAt, startTripAt, status, endTripAt, tripFee, tripDistance, route },
+    plan: {
+      createdAt,
+      startTripAt,
+      status,
+      endTripAt,
+      tripFee,
+      tripDistance,
+      route,
+      routeQualityClient,
+    },
   }
 }
 
@@ -704,6 +719,9 @@ controller.post('/me/services', async (req: Request, res: Response) => {
           trip_distance: Math.round(plan.tripDistance as number),
           trip_fee: plan.tripFee === 0 ? null : plan.tripFee,
           trip_multiplier: tripMultiplier,
+          ...(plan.routeQualityClient
+            ? { route_quality: { client: plan.routeQualityClient } }
+            : {}),
         }
       } else {
         finalMetadata = { ...initialMetadata, deferred: true }

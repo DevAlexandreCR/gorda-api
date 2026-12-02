@@ -93,9 +93,42 @@ jest.mock('../../../../Repositories/DriverVehicleRepository', () => ({
   })),
 }))
 
+// ServiceRepository — singleton default export used by POST /me/services
+const mockServiceRepositoryCreate = jest.fn()
+jest.mock('../../../../Repositories/ServiceRepository', () => ({
+  __esModule: true,
+  default: {
+    create: mockServiceRepositoryCreate,
+  },
+}))
+
+// resolveDriverCurrentVehicle — kept out of the self-service happy path below,
+// its own behavior is unrelated to route_quality handling
+const mockResolveDriverCurrentVehicle = jest.fn()
+jest.mock('../../../../Services/drivers/DriverVehicleResolver', () => ({
+  resolveDriverCurrentVehicle: mockResolveDriverCurrentVehicle,
+}))
+
+// Store — real singleton has a heavy constructor (Container-backed repositories);
+// POST /me/services only needs getDefaultBranchCity()
+const mockGetDefaultBranchCity = jest.fn()
+jest.mock('../../../../Services/store/Store', () => ({
+  Store: {
+    getInstance: jest.fn(() => ({
+      getDefaultBranchCity: mockGetDefaultBranchCity,
+    })),
+  },
+}))
+
 // DatabaseService — firebase RTDB singleton
 const mockRtdbChildSet = jest.fn()
 const mockRtdbChildRemove = jest.fn()
+const mockDbServicesUpdate = jest.fn()
+const mockDbServicesVehicleSet = jest.fn()
+const mockDbServicesChild = jest.fn(() => ({
+  update: mockDbServicesUpdate,
+  child: jest.fn(() => ({ set: mockDbServicesVehicleSet })),
+}))
 // The heartbeat handler uses Reference.transaction(): the mock invokes the
 // update function synchronously against `mockRtdbCurrentValue` (the node
 // state the test wants to simulate) and records what it returned so tests
@@ -119,6 +152,9 @@ jest.mock('../../../../Services/firebase/Database', () => ({
   default: {
     dbConnectedDrivers: jest.fn(() => ({
       child: mockRtdbChild,
+    })),
+    dbServices: jest.fn(() => ({
+      child: mockDbServicesChild,
     })),
   },
 }))
@@ -292,6 +328,9 @@ beforeEach(() => {
     upsert: jest.fn().mockResolvedValue({}),
     deleteByDriverId: jest.fn().mockResolvedValue(undefined),
   })
+  jest.spyOn(Container, 'getClientRepository').mockReturnValue({
+    store: jest.fn().mockResolvedValue(undefined),
+  } as any)
 
   // Reset RTDB mocks
   mockRtdbChild.mockReturnValue({
@@ -310,6 +349,20 @@ beforeEach(() => {
   mockActiveVehicleAssignmentUpdate.mockReset()
   mockActiveVehicleAssignmentFindByPk.mockReset()
   mockActiveVehicleAssignmentFindOne.mockReset()
+
+  // Reset /me/services mocks
+  mockDbServicesChild.mockReturnValue({
+    update: mockDbServicesUpdate,
+    child: jest.fn(() => ({ set: mockDbServicesVehicleSet })),
+  })
+  mockDbServicesUpdate.mockResolvedValue(undefined)
+  mockDbServicesVehicleSet.mockResolvedValue(undefined)
+  mockServiceRepositoryCreate.mockReset().mockImplementation(async (service: any) => ({
+    ...service,
+    id: 'self-service-id',
+  }))
+  mockResolveDriverCurrentVehicle.mockReset().mockResolvedValue(null)
+  mockGetDefaultBranchCity.mockReset().mockReturnValue({ branchId: 'branch-1', cityId: 'city-1' })
 })
 
 afterEach(() => {
@@ -896,5 +949,143 @@ describe('PUT /driver-app/me/location (DriverAppController)', () => {
       expect(body.success).toBe(false)
       expect(mockRtdbChildTransaction).not.toHaveBeenCalled()
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// POST /driver-app/me/services — deferred terminate, route_quality handling
+// (task 3.3 of filter-gps-spikes-in-trip-metering)
+// ---------------------------------------------------------------------------
+
+describe('POST /driver-app/me/services (deferred terminate, route_quality)', () => {
+  function makeDeferredTerminatedBody(overrides: Record<string, any> = {}) {
+    const now = Math.floor(Date.now() / 1000)
+    return {
+      location: { lat: 4.6, lng: -74.1 },
+      trip_multiplier: 1.0,
+      deferred: true,
+      created_at: now - 1000,
+      start_trip_at: now - 900,
+      status: 'terminated',
+      end_trip_at: now - 100,
+      trip_fee: 5000,
+      trip_distance: 1200,
+      route: '[[4.6,-74.1],[4.61,-74.11]]',
+      ...overrides,
+    }
+  }
+
+  beforeEach(() => {
+    mockDriverRecordFindByPk.mockResolvedValue(
+      makeEnabledDriver({ phone: '573001112233', name: 'Test Driver' })
+    )
+  })
+
+  it('stores valid counters under metadata.route_quality.client', async () => {
+    const validCounters = {
+      counted: 10,
+      mock: 0,
+      accuracy: 1,
+      stale: 0,
+      speed: 0,
+      spike: 2,
+    }
+
+    const { status, body } = await post(
+      server,
+      '/driver-app/me/services',
+      makeDeferredTerminatedBody({ route_quality: { client: validCounters } })
+    )
+
+    expect(status).toBe(200)
+    expect(body.success).toBe(true)
+    expect(mockDbServicesUpdate).toHaveBeenCalledTimes(1)
+    const [{ metadata }] = mockDbServicesUpdate.mock.calls[0]
+    expect(metadata.route_quality).toEqual({ client: validCounters })
+    expect(metadata.end_trip_at).toBeDefined()
+    expect(metadata.route).toBe('[[4.6,-74.1],[4.61,-74.11]]')
+    expect(metadata.trip_distance).toBe(1200)
+    expect(metadata.trip_fee).toBe(5000)
+    expect(metadata.trip_multiplier).toBe(1.0)
+  })
+
+  it('drops invalid counters (negative value) without rejecting the request', async () => {
+    const invalidCounters = {
+      counted: 10,
+      mock: 0,
+      accuracy: 1,
+      stale: 0,
+      speed: 0,
+      spike: -1,
+    }
+
+    const { status, body } = await post(
+      server,
+      '/driver-app/me/services',
+      makeDeferredTerminatedBody({ route_quality: { client: invalidCounters } })
+    )
+
+    expect(status).toBe(200)
+    expect(body.success).toBe(true)
+    expect(mockDbServicesUpdate).toHaveBeenCalledTimes(1)
+    const [{ metadata }] = mockDbServicesUpdate.mock.calls[0]
+    expect(metadata.route_quality).toBeUndefined()
+  })
+
+  it('drops invalid counters (non-integer value) without rejecting the request', async () => {
+    const invalidCounters = {
+      counted: 10.5,
+      mock: 0,
+      accuracy: 1,
+      stale: 0,
+      speed: 0,
+      spike: 0,
+    }
+
+    const { status } = await post(
+      server,
+      '/driver-app/me/services',
+      makeDeferredTerminatedBody({ route_quality: { client: invalidCounters } })
+    )
+
+    expect(status).toBe(200)
+    const [{ metadata }] = mockDbServicesUpdate.mock.calls[0]
+    expect(metadata.route_quality).toBeUndefined()
+  })
+
+  it('drops malformed route_quality (missing client) without rejecting the request', async () => {
+    const { status } = await post(
+      server,
+      '/driver-app/me/services',
+      makeDeferredTerminatedBody({ route_quality: {} })
+    )
+
+    expect(status).toBe(200)
+    const [{ metadata }] = mockDbServicesUpdate.mock.calls[0]
+    expect(metadata.route_quality).toBeUndefined()
+  })
+
+  it('writes exactly the previous metadata shape when route_quality is absent', async () => {
+    const { status, body } = await post(
+      server,
+      '/driver-app/me/services',
+      makeDeferredTerminatedBody()
+    )
+
+    expect(status).toBe(200)
+    expect(body.success).toBe(true)
+    expect(mockDbServicesUpdate).toHaveBeenCalledTimes(1)
+    const [{ metadata }] = mockDbServicesUpdate.mock.calls[0]
+    expect('route_quality' in metadata).toBe(false)
+    expect(Object.keys(metadata).sort()).toEqual(
+      [
+        'end_trip_at',
+        'route',
+        'start_trip_at',
+        'trip_distance',
+        'trip_fee',
+        'trip_multiplier',
+      ].sort()
+    )
   })
 })

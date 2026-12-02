@@ -15,9 +15,7 @@ describe('MessageHelper.isCourtesyMessage', () => {
     })
 
     it('a full service request ending in "por favor" is NOT courtesy (second example)', () => {
-      expect(MessageHelper.isCourtesyMessage('Necesito un taxi en el centro por favor')).toBe(
-        false
-      )
+      expect(MessageHelper.isCourtesyMessage('Necesito un taxi en el centro por favor')).toBe(false)
     })
 
     it('"Si" alone is genuinely pure courtesy', () => {
@@ -39,15 +37,13 @@ describe('MessageHelper.isCourtesyMessage', () => {
 
   describe('mixed content + courtesy (courtesy word must not mask real content)', () => {
     it('courtesy word at the start, content after', () => {
-      expect(MessageHelper.isCourtesyMessage('Gracias, necesito un taxi en el centro')).toBe(
-        false
-      )
+      expect(MessageHelper.isCourtesyMessage('Gracias, necesito un taxi en el centro')).toBe(false)
     })
 
     it('courtesy word in the middle, content on both sides', () => {
-      expect(
-        MessageHelper.isCourtesyMessage('Necesito un taxi porfa para el aeropuerto')
-      ).toBe(false)
+      expect(MessageHelper.isCourtesyMessage('Necesito un taxi porfa para el aeropuerto')).toBe(
+        false
+      )
     })
 
     it('courtesy word at the end, content before it', () => {

@@ -91,10 +91,12 @@ describe('RemoveConnectedDrivers', () => {
     jest.clearAllMocks()
 
     mockSeedConnectedDrivers.mockResolvedValue(undefined)
-    mockWatchConnectedDrivers.mockImplementation((listener: LastUpdatedListener, onRemoved: OnRemoved) => {
-      watchListener = listener
-      watchOnRemoved = onRemoved
-    })
+    mockWatchConnectedDrivers.mockImplementation(
+      (listener: LastUpdatedListener, onRemoved: OnRemoved) => {
+        watchListener = listener
+        watchOnRemoved = onRemoved
+      }
+    )
     mockRemoveIfStale.mockResolvedValue(false)
     mockReleaseByDriver.mockResolvedValue(undefined)
 
@@ -111,7 +113,11 @@ describe('RemoveConnectedDrivers', () => {
   it('evicts a driver whose last_seen_at is older than DRIVER_STALE_SECONDS*1000 (ms-vs-ms comparison)', async () => {
     startJob()
     const now = Date.now()
-    watchListener({ driverId: 'drv-stale', timestamp: now, lastSeenAt: now - DRIVER_STALE_MS - 5_000 })
+    watchListener({
+      driverId: 'drv-stale',
+      timestamp: now,
+      lastSeenAt: now - DRIVER_STALE_MS - 5_000,
+    })
     mockRemoveIfStale.mockResolvedValue(true)
 
     const logSpy = jest.spyOn(console, 'log').mockImplementation()
@@ -123,7 +129,9 @@ describe('RemoveConnectedDrivers', () => {
     expect(mockReleaseByDriver).toHaveBeenCalledWith('drv-stale')
 
     const events = logSpy.mock.calls.map(([line]) => JSON.parse(line as string).event)
-    expect(events).toEqual(expect.arrayContaining(['heartbeat_timeout', 'heartbeat_timeout_cleanup_completed']))
+    expect(events).toEqual(
+      expect.arrayContaining(['heartbeat_timeout', 'heartbeat_timeout_cleanup_completed'])
+    )
 
     logSpy.mockRestore()
   })
@@ -143,7 +151,11 @@ describe('RemoveConnectedDrivers', () => {
   it('releases the vehicle assignment only when the remove-if-stale transaction actually committed', async () => {
     startJob()
     const now = Date.now()
-    watchListener({ driverId: 'drv-race', timestamp: now, lastSeenAt: now - DRIVER_STALE_MS - 1_000 })
+    watchListener({
+      driverId: 'drv-race',
+      timestamp: now,
+      lastSeenAt: now - DRIVER_STALE_MS - 1_000,
+    })
     // Simulates a concurrent sweep (another API process) already having removed the node.
     mockRemoveIfStale.mockResolvedValue(false)
 
@@ -157,7 +169,11 @@ describe('RemoveConnectedDrivers', () => {
   it('silent eviction never calls ForceDisconnect or sends an FCM notification', async () => {
     startJob()
     const now = Date.now()
-    watchListener({ driverId: 'drv-silent', timestamp: now, lastSeenAt: now - DRIVER_STALE_MS - 1_000 })
+    watchListener({
+      driverId: 'drv-silent',
+      timestamp: now,
+      lastSeenAt: now - DRIVER_STALE_MS - 1_000,
+    })
     mockRemoveIfStale.mockResolvedValue(true)
 
     intervalCallback()

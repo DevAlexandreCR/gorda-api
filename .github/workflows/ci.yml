@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to check out (defaults to the triggering commit)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        run: npm run build
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Test
+        # Some imports initialize Firebase Admin before the tests mock services.
+        # Give cert() a valid PEM generated solely for this run.
+        run: |
+          credential_file="$(mktemp)"
+          trap 'rm -f "$credential_file"' EXIT
+          node > "$credential_file" <<'NODE'
+          const { generateKeyPairSync } = require('node:crypto')
+          const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+          console.log(JSON.stringify({
+            project_id: 'gorda-ci',
+            client_email: 'gorda-ci@gorda-ci.invalid',
+            private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+          }))
+          NODE
+          GOOGLE_APPLICATION_CREDENTIALS="$credential_file" npm test -- --runInBand

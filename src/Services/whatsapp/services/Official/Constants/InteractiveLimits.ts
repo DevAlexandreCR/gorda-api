@@ -38,11 +38,17 @@ export function sanitizeInteractiveForOfficial(interactive: Interactive): Intera
   }
 
   if (sanitized.header) {
-    sanitized.header = { ...sanitized.header, text: truncate(sanitized.header.text, HEADER_TEXT_MAX) }
+    sanitized.header = {
+      ...sanitized.header,
+      text: truncate(sanitized.header.text, HEADER_TEXT_MAX),
+    }
   }
 
   if (sanitized.footer) {
-    sanitized.footer = { ...sanitized.footer, text: truncate(sanitized.footer.text, FOOTER_TEXT_MAX) }
+    sanitized.footer = {
+      ...sanitized.footer,
+      text: truncate(sanitized.footer.text, FOOTER_TEXT_MAX),
+    }
   }
 
   if (sanitized.action) {

@@ -167,7 +167,11 @@ describe('GET /payments/monthly (PaymentsAuditController)', () => {
     it('defaults perPage to 50 and sort to -created_at when omitted', async () => {
       mockListMonthly.mockResolvedValue(EMPTY_RESULT)
 
-      const { status, body } = await get(server, '/payments/monthly?period=2026-08', VALID_AUTH_HEADERS)
+      const { status, body } = await get(
+        server,
+        '/payments/monthly?period=2026-08',
+        VALID_AUTH_HEADERS
+      )
 
       expect(status).toBe(200)
       expect(body.success).toBe(true)
@@ -188,7 +192,11 @@ describe('GET /payments/monthly (PaymentsAuditController)', () => {
       }
       mockListMonthly.mockResolvedValue(result)
 
-      const { status, body } = await get(server, '/payments/monthly?period=2026-08', VALID_AUTH_HEADERS)
+      const { status, body } = await get(
+        server,
+        '/payments/monthly?period=2026-08',
+        VALID_AUTH_HEADERS
+      )
 
       expect(status).toBe(200)
       expect(body.success).toBe(true)
@@ -291,11 +299,7 @@ describe('GET /payments/actors (PaymentsAuditController)', () => {
     })
 
     it('returns 400 when type is not "monthly" or "recharges"', async () => {
-      const { status, body } = await get(
-        server,
-        '/payments/actors?type=other',
-        VALID_AUTH_HEADERS
-      )
+      const { status, body } = await get(server, '/payments/actors?type=other', VALID_AUTH_HEADERS)
 
       expect(status).toBe(400)
       expect(body.success).toBe(false)

@@ -26,6 +26,7 @@ import NotificationController from './Api/Controllers/Notifications/Notification
 import PlaceController from './Api/Controllers/Places/PlaceController'
 import ClientController from './Api/Controllers/Clients/ClientController'
 import HomeController from './Api/Controllers/Home/HomeController'
+import HealthController from './Api/Controllers/Health/HealthController'
 import Container from './Container/Container'
 import { Store } from './Services/store/Store'
 import { ChatBotMessage } from './Types/ChatBotMessage'
@@ -110,6 +111,7 @@ app.options('*', cors(corsOptions))
 app.use(Sentry.Handlers.requestHandler())
 app.use(Sentry.Handlers.tracingHandler())
 app.use(Sentry.Handlers.errorHandler())
+app.use(HealthController)
 
 // Serve static files for assets
 app.use('/assets', express.static(path.join(process.cwd(), 'src/assets')))
