@@ -40,5 +40,18 @@ jobs:
         run: npm run format:check
 
       - name: Test
-        # The suite mocks external services and runs without a .env file.
-        run: npm test
+        # Some imports initialize Firebase Admin before the tests mock services.
+        # Give cert() a valid PEM generated solely for this run.
+        run: |
+          credential_file="$(mktemp)"
+          trap 'rm -f "$credential_file"' EXIT
+          node > "$credential_file" <<'NODE'
+          const { generateKeyPairSync } = require('node:crypto')
+          const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+          console.log(JSON.stringify({
+            project_id: 'gorda-ci',
+            client_email: 'gorda-ci@gorda-ci.invalid',
+            private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+          }))
+          NODE
+          GOOGLE_APPLICATION_CREDENTIALS="$credential_file" npm test -- --runInBand
