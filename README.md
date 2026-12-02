@@ -51,6 +51,8 @@ The codebase is written in TypeScript and provides cron jobs for housekeeping ta
 
 ### Production
 
+See the [GitHub Actions deployment runbook](docs/CD_GITHUB_ACTIONS.md) for VPS setup and rollback.
+
 A sample `ecosystem.config.example.js` file is provided for running the compiled code using PM2. Set the proper environment variables and start the app with PM2 or your process manager of choice.
 
 ## API Endpoints
