@@ -1,10 +1,7 @@
 import config from '../../../../config'
 
 export type InboundPolicyReason =
-  | 'processable'
-  | 'old_message'
-  | 'invalid_timestamp_processed'
-  | 'future_timestamp_processed'
+  'processable' | 'old_message' | 'invalid_timestamp_processed' | 'future_timestamp_processed'
 
 export type InboundPolicyAction = 'process' | 'ignore'
 

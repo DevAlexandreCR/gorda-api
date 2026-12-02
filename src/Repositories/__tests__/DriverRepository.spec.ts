@@ -112,9 +112,7 @@ describe('DriverRepository.watchConnectedDrivers', () => {
 
     DriverRepository.watchConnectedDrivers(listener, onRemoved)
 
-    const childRemovedHandler = mockOn.mock.calls.find(
-      ([event]) => event === 'child_removed'
-    )?.[1]
+    const childRemovedHandler = mockOn.mock.calls.find(([event]) => event === 'child_removed')?.[1]
 
     childRemovedHandler({ val: () => ({ id: 'drv-9' }), key: 'drv-9' })
 
@@ -127,9 +125,7 @@ describe('DriverRepository.watchConnectedDrivers', () => {
 
     DriverRepository.watchConnectedDrivers(jest.fn(), onRemoved)
 
-    const childRemovedHandler = mockOn.mock.calls.find(
-      ([event]) => event === 'child_removed'
-    )?.[1]
+    const childRemovedHandler = mockOn.mock.calls.find(([event]) => event === 'child_removed')?.[1]
 
     childRemovedHandler({ val: () => null, key: 'drv-10' })
 

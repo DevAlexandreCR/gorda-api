@@ -131,7 +131,10 @@ class PaymentsAuditRepository {
     `
 
     const [rows, countRows, totalsRows] = await Promise.all([
-      sequelize.query<any>(rowsSql, { replacements: { ...replacements, limit, offset }, type: QueryTypes.SELECT }),
+      sequelize.query<any>(rowsSql, {
+        replacements: { ...replacements, limit, offset },
+        type: QueryTypes.SELECT,
+      }),
       sequelize.query<any>(countSql, { replacements, type: QueryTypes.SELECT }),
       sequelize.query<any>(totalsSql, { replacements, type: QueryTypes.SELECT }),
     ])
@@ -208,7 +211,10 @@ class PaymentsAuditRepository {
     `
 
     const [rows, countRows, totalsRows] = await Promise.all([
-      sequelize.query<any>(rowsSql, { replacements: { ...replacements, limit, offset }, type: QueryTypes.SELECT }),
+      sequelize.query<any>(rowsSql, {
+        replacements: { ...replacements, limit, offset },
+        type: QueryTypes.SELECT,
+      }),
       sequelize.query<any>(countSql, { replacements, type: QueryTypes.SELECT }),
       sequelize.query<any>(totalsSql, { replacements, type: QueryTypes.SELECT }),
     ])
@@ -285,7 +291,10 @@ class PaymentsAuditRepository {
     `
 
     const [rows, countRows, totalsRows] = await Promise.all([
-      sequelize.query<any>(rowsSql, { replacements: { ...replacements, limit, offset }, type: QueryTypes.SELECT }),
+      sequelize.query<any>(rowsSql, {
+        replacements: { ...replacements, limit, offset },
+        type: QueryTypes.SELECT,
+      }),
       sequelize.query<any>(countSql, { replacements, type: QueryTypes.SELECT }),
       sequelize.query<any>(totalsSql, { replacements, type: QueryTypes.SELECT }),
     ])
@@ -360,7 +369,10 @@ class PaymentsAuditRepository {
     `
 
     const [rows, countRows, totalsRows] = await Promise.all([
-      sequelize.query<any>(rowsSql, { replacements: { ...replacements, limit, offset }, type: QueryTypes.SELECT }),
+      sequelize.query<any>(rowsSql, {
+        replacements: { ...replacements, limit, offset },
+        type: QueryTypes.SELECT,
+      }),
       sequelize.query<any>(countSql, { replacements, type: QueryTypes.SELECT }),
       sequelize.query<any>(totalsSql, { replacements, type: QueryTypes.SELECT }),
     ])
@@ -393,7 +405,9 @@ class PaymentsAuditRepository {
       ORDER BY name
     `
 
-    const rows = await sequelize.query<{ uid: string; name: string }>(sql, { type: QueryTypes.SELECT })
+    const rows = await sequelize.query<{ uid: string; name: string }>(sql, {
+      type: QueryTypes.SELECT,
+    })
     return rows.map((row) => ({ uid: row.uid, name: row.name }))
   }
 

@@ -57,7 +57,13 @@ jest.mock('../../../../Container/Container', () => ({
   default: { getPlaceRepository: jest.fn(() => ({ findById: mockFindPlaceById })) },
 }))
 jest.mock('../../../store/Store', () => ({
-  Store: { getInstance: jest.fn(() => ({ findCityById: jest.fn(), findClientById: jest.fn(), createClient: jest.fn() })) },
+  Store: {
+    getInstance: jest.fn(() => ({
+      findCityById: jest.fn(),
+      findClientById: jest.fn(),
+      createClient: jest.fn(),
+    })),
+  },
 }))
 jest.mock('../../ServiceBooking', () => ({
   bookService: jest.fn(),
@@ -562,7 +568,7 @@ describe('runAgentTurn: candidate list attachment (chatbot-agent-conversation fo
     consoleLogSpy.mockRestore()
   })
 
-  it('attaches a list built from the last search_place call\'s candidates when no place was set this turn', async () => {
+  it("attaches a list built from the last search_place call's candidates when no place was set this turn", async () => {
     const session = buildSession()
     const message = buildMessage()
     const client = buildClient()
@@ -672,7 +678,10 @@ describe('runAgentTurn: candidate list attachment (chatbot-agent-conversation fo
       accepted: [{ type: 'create_service' }],
       rejected: [],
     })
-    mockExecuteAgentActions.mockResolvedValueOnce({ executed: ['create_service'], suppressReply: true })
+    mockExecuteAgentActions.mockResolvedValueOnce({
+      executed: ['create_service'],
+      suppressReply: true,
+    })
 
     await runAgentTurn(session as any, message, { client: client as any, model: 'gpt-test' })
 
@@ -768,7 +777,7 @@ describe('runAgentTurn: candidate list attachment (chatbot-agent-conversation fo
   // reproduced here since executeSearchPlace is otherwise fully mocked) keeps the
   // full accumulated set so a later free-text reply about the first query still
   // resolves.
-  it('with two search_place calls, the list contains ONLY the last call\'s candidates, while session.state.pending_candidates holds both', async () => {
+  it("with two search_place calls, the list contains ONLY the last call's candidates, while session.state.pending_candidates holds both", async () => {
     const setState = jest.fn().mockResolvedValue(undefined)
     const session = buildSession({ setState })
     const message = buildMessage()
@@ -776,9 +785,7 @@ describe('runAgentTurn: candidate list attachment (chatbot-agent-conversation fo
     client.createResponse
       .mockResolvedValueOnce(functionCallsResult('c1', 'search_place'))
       .mockResolvedValueOnce(functionCallsResult('c2', 'search_place'))
-      .mockResolvedValueOnce(
-        finalResult({ reply: '¿En cuál de estos te recogemos?', actions: [] })
-      )
+      .mockResolvedValueOnce(finalResult({ reply: '¿En cuál de estos te recogemos?', actions: [] }))
 
     const firstCandidates = [{ id: 'p1', name: 'Studio F Campanario', score: 1 }]
     const secondCandidates = [
@@ -811,8 +818,8 @@ describe('runAgentTurn: candidate list attachment (chatbot-agent-conversation fo
     })
 
     expect(setState).toHaveBeenCalled()
-    const lastPendingCandidates = setState.mock.calls[setState.mock.calls.length - 1][0]
-      .pending_candidates
+    const lastPendingCandidates =
+      setState.mock.calls[setState.mock.calls.length - 1][0].pending_candidates
     expect(lastPendingCandidates.map((c: { id: string }) => c.id)).toEqual(['p1', 'p2', 'p3'])
 
     expect(mockSendGatedMessage).toHaveBeenCalledTimes(1)

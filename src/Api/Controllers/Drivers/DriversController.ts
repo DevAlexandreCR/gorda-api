@@ -93,8 +93,17 @@ controller.get('/', async (req: Request, res: Response) => {
   }
 
   try {
-    const { search, status, paymentMode, paymentStatus, period, inactiveDays, sort, page, perPage } =
-      req.query
+    const {
+      search,
+      status,
+      paymentMode,
+      paymentStatus,
+      period,
+      inactiveDays,
+      sort,
+      page,
+      perPage,
+    } = req.query
 
     if (perPage !== undefined) {
       const perPageNum = Number(perPage)

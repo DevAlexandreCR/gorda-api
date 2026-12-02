@@ -23,7 +23,14 @@ const SUMMARY_SORT_WHITELIST = ['driver_name', 'active_amount', 'payment_count',
 
 type CommonQueryValue = Pick<
   PaymentsAuditQuery,
-  'period' | 'createdFrom' | 'createdTo' | 'driverSearch' | 'driverId' | 'createdByUid' | 'page' | 'perPage'
+  | 'period'
+  | 'createdFrom'
+  | 'createdTo'
+  | 'driverSearch'
+  | 'driverId'
+  | 'createdByUid'
+  | 'page'
+  | 'perPage'
 >
 
 type Validated<T> = { value: T } | { error: string }
@@ -236,7 +243,11 @@ controller.get('/recharges', async (req: Request, res: Response) => {
     const maxAmount = parseAmountBound(req.query.maxAmount, 'maxAmount')
     if ('error' in maxAmount) return badRequest(res, maxAmount.error)
 
-    if (minAmount.value !== undefined && maxAmount.value !== undefined && minAmount.value > maxAmount.value) {
+    if (
+      minAmount.value !== undefined &&
+      maxAmount.value !== undefined &&
+      minAmount.value > maxAmount.value
+    ) {
       return badRequest(res, 'minAmount must not be greater than maxAmount')
     }
 
@@ -279,7 +290,11 @@ controller.get('/recharges/summary', async (req: Request, res: Response) => {
     const maxAmount = parseAmountBound(req.query.maxAmount, 'maxAmount')
     if ('error' in maxAmount) return badRequest(res, maxAmount.error)
 
-    if (minAmount.value !== undefined && maxAmount.value !== undefined && minAmount.value > maxAmount.value) {
+    if (
+      minAmount.value !== undefined &&
+      maxAmount.value !== undefined &&
+      minAmount.value > maxAmount.value
+    ) {
       return badRequest(res, 'minAmount must not be greater than maxAmount')
     }
 
