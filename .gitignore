@@ -15,6 +15,7 @@ firebaseAccount.json
 
 ./ecosystem.config.js
 /src/Database/Seeders/Dump/**.json
-/docs/
+/docs/*
+!/docs/CD_GITHUB_ACTIONS.md
 .claude/agent-memory/
 

@@ -1,11 +1,28 @@
 import { Request, Response, Router } from 'express'
-import { requireAuth } from '../../../Middlewares/Authorization'
+import { requireAuth, requireStaffToken } from '../../../Middlewares/Authorization'
 import ChatRepository from '../../../Repositories/ChatRepository'
 import MessageRepository from '../../../Repositories/MessageRepository'
 import SessionRepository from '../../../Repositories/SessionRepository'
 import { SessionStatuses } from '../../../Types/SessionStatuses'
+import { completeMetaEmbeddedSignup } from '../../../Services/whatsapp/MetaEmbeddedSignup'
 
 const controller = Router()
+
+controller.post('/embedded-signup', requireStaffToken, async (req: Request, res: Response) => {
+  const code = req.body?.code
+  if (typeof code !== 'string' || !code.trim() || code.length > 4096) {
+    return res.status(400).json({ success: false, message: 'Invalid Meta signup code', data: {} })
+  }
+  try {
+    const phone = await completeMetaEmbeddedSignup(code)
+    return res.status(200).json({ success: true, data: phone })
+  } catch {
+    console.error('Meta Embedded Signup failed')
+    return res
+      .status(502)
+      .json({ success: false, message: 'Meta Embedded Signup failed', data: {} })
+  }
+})
 
 controller.use(requireAuth)
 

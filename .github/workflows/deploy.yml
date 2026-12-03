@@ -1,0 +1,145 @@
+name: Deploy
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit SHA to deploy (defaults to the current master HEAD)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TARGET_SHA: ${{ inputs.sha || github.sha }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate target SHA
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/master || ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Run from master with a 40-character lowercase hexadecimal SHA."
+            exit 1
+          fi
+
+      - name: Check out master history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify target is in master history
+        run: |
+          if ! git merge-base --is-ancestor "$TARGET_SHA" "$GITHUB_SHA"; then
+            echo "::error::The target SHA must be in master history."
+            exit 1
+          fi
+
+      - name: Check deployment baseline
+        run: |
+          if ! git cat-file -e "$TARGET_SHA:scripts/deploy/deploy.sh"; then
+            echo "::error::This SHA predates automated deployment. Follow the API runbook for manual recovery."
+            exit 1
+          fi
+
+  test:
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.sha || github.sha }}
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    concurrency:
+      group: production-gorda-api
+      cancel-in-progress: false
+      queue: max
+    env:
+      API_DIR: ${{ vars.API_DIR || '/var/www/gorda/api' }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || 22 }}
+    steps:
+      - name: Validate target SHA
+        run: '[[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]'
+
+      - name: Prepare SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/.ssh"
+          printf '%s\n' "${DEPLOY_SSH_KEY:?DEPLOY_SSH_KEY is required}" > "$RUNNER_TEMP/.ssh/deploy_key"
+          printf '%s\n' "${SSH_KNOWN_HOSTS:?SSH_KNOWN_HOSTS is required}" > "$RUNNER_TEMP/.ssh/known_hosts"
+
+      - name: Deploy over SSH
+        run: |
+          printf -v remote_command 'bash -s -- %q %q' "$API_DIR" "$TARGET_SHA"
+          ssh \
+            -i "$RUNNER_TEMP/.ssh/deploy_key" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=20 \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/.ssh/known_hosts" \
+            -o ServerAliveInterval=30 \
+            -p "$DEPLOY_PORT" \
+            "${DEPLOY_USER:?DEPLOY_USER is required}@${DEPLOY_HOST:?DEPLOY_HOST is required}" \
+            "$remote_command" <<'REMOTE'
+          set -euo pipefail
+          cd "$1"
+          target_sha="$2"
+          if [[ -f "$HOME/.config/gorda-deploy/api.env" ]]; then
+            set -a
+            source "$HOME/.config/gorda-deploy/api.env"
+            set +a
+          fi
+          export API_DIR="$PWD"
+          export GIT_TERMINAL_PROMPT=0
+          git fetch -q --no-tags --no-write-fetch-head origin "$target_sha"
+          script="$(mktemp)"
+          trap 'rm -f "$script"' EXIT
+          # Extract the target's script outside the live worktree until it takes the lock.
+          git show "$target_sha:scripts/deploy/deploy.sh" > "$script"
+          bash "$script" "$target_sha"
+          REMOTE
+
+      - name: Remove SSH files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/.ssh/deploy_key" "$RUNNER_TEMP/.ssh/known_hosts"
+
+  summary:
+    needs: [verify, test, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Write deployment summary
+        env:
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          if [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            sha="$TARGET_SHA"
+          else
+            sha="invalid SHA"
+          fi
+          {
+            echo "### Deploy gorda-api"
+            printf -- '- Target: %s\n' 'production VPS (wp-api)'
+            printf -- '- Requested SHA: %s\n' "$sha"
+            printf -- '- Result: %s (verification: %s, CI: %s)\n' "$DEPLOY_RESULT" "$VERIFY_RESULT" "$TEST_RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"

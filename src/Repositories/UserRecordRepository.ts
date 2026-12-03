@@ -20,7 +20,7 @@ class UserRecordRepository {
       {
         ...payload,
         photoUrl: payload.photoUrl ?? null,
-        password: payload.password ?? null,
+        password: null,
         roles: payload.roles ?? {
           operator: false,
           admin: false,
@@ -41,22 +41,13 @@ class UserRecordRepository {
     return this.mapUser(user)
   }
 
-  async updatePassword(id: string, password: string): Promise<UserInterface | null> {
-    const user = await UserRecord.findByPk(id)
-    if (!user) return null
-
-    user.password = password
-    await user.save()
-    return this.mapUser(user)
-  }
-
   private mapUser(user: UserRecord): UserInterface {
     const plain = user.get({ plain: true }) as any
     return {
       id: plain.id,
       name: plain.name,
       email: plain.email,
-      password: plain.password ?? null,
+      password: null,
       phone: plain.phone,
       photoUrl: plain.photoUrl ?? null,
       enabled_at: Number(plain.enabled_at ?? 0),

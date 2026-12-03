@@ -3,6 +3,7 @@ import { Store } from '../../../Services/store/Store'
 import FCM from '../../../Services/firebase/FCM'
 import { FCMNotification } from '../../../Types/FCMNotifications'
 import Container from '../../../Container/Container'
+import { requireAuth } from '../../../Middlewares/Authorization'
 
 const controller = Router()
 const store = Store.getInstance()
@@ -44,7 +45,7 @@ async function sendNotificationToDriverTokens(tokens: string[], message: FCMNoti
   return { delivered, failed }
 }
 
-controller.post('/messages/drivers', async (req: Request, res: Response) => {
+controller.post('/messages/drivers', requireAuth, async (req: Request, res: Response) => {
   const { body } = req
   const to = body.to
   const message = body.message as FCMNotification
