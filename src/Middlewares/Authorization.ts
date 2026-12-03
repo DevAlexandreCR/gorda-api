@@ -1,5 +1,8 @@
 import { Request, Response, NextFunction } from 'express'
+import { timingSafeEqual } from 'node:crypto'
 import config from '../../config'
+import Container from '../Container/Container'
+import { UserInterface } from '../Interfaces/UserInterface'
 import Admin from '../Services/firebase/Admin'
 import {
   getAdminVersionPolicy,
@@ -7,8 +10,10 @@ import {
   VERSION_UNSUPPORTED_CODE,
 } from '../Helpers/VersionPolicy'
 
-interface AuthenticatedRequest extends Request {
+export interface AuthenticatedRequest extends Request {
   isAuthenticated?: boolean
+  staffUser?: UserInterface
+  legacyAdmin?: boolean
 }
 
 export interface DriverAuthenticatedRequest extends Request {
@@ -16,79 +21,102 @@ export interface DriverAuthenticatedRequest extends Request {
 }
 
 function respondUnauthorized(res: Response, message: string) {
-  return res.status(401).json({
-    success: false,
-    message,
-    data: {},
-  })
+  return res.status(401).json({ success: false, message, data: {} })
+}
+
+export function respondForbidden(res: Response) {
+  return res.status(403).json({ success: false, message: 'Forbidden', data: {} })
 }
 
 function respondServerConfigurationError(res: Response) {
-  return res.status(500).json({
-    success: false,
-    message: 'Server configuration error',
-    data: {},
-  })
+  return res.status(500).json({ success: false, message: 'Server configuration error', data: {} })
 }
 
 function respondVersionUnsupported(res: Response) {
   return res.status(426).json({
     success: false,
     message: 'Client version is no longer supported',
-    data: {
-      code: VERSION_UNSUPPORTED_CODE,
-      admin: getAdminVersionPolicy(),
-    },
+    data: { code: VERSION_UNSUPPORTED_CODE, admin: getAdminVersionPolicy() },
   })
 }
 
-function validateServerApiKey(req: Request, res: Response): boolean {
-  const authHeader = req.headers.authorization
+function bearerToken(req: Request): string | undefined {
+  return req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1]
+}
 
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    respondUnauthorized(res, 'Authorization header missing or invalid format')
-    return false
+function matchesKey(token: string, key?: string): boolean {
+  if (!key) return false
+  const encoder = new TextEncoder()
+  const received = encoder.encode(token)
+  const expected = encoder.encode(key)
+  return received.length === expected.length && timingSafeEqual(received, expected)
+}
+
+function supportsAdminVersion(req: Request): boolean {
+  const platform = String(req.headers['x-client-platform'] ?? '').trim()
+  const version = String(req.headers['x-client-version'] ?? '').trim()
+  return platform === 'admin' && isAdminVersionSupported(version)
+}
+
+async function authorizeStaff(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+  allowLegacyKey: boolean
+) {
+  const token = bearerToken(req)
+  if (!token) return respondUnauthorized(res, 'Authorization header missing or invalid format')
+
+  if (allowLegacyKey && matchesKey(token, config.LEGACY_ADMIN_API_KEY)) {
+    if (!supportsAdminVersion(req)) return respondVersionUnsupported(res)
+    req.isAuthenticated = true
+    req.legacyAdmin = true
+    return next()
   }
 
-  const token = authHeader.substring(7)
-  const validApiKey = config.SERVER_API_KEY
-
-  if (!validApiKey) {
-    console.error('SERVER_API_KEY environment variable not set')
-    respondServerConfigurationError(res)
-    return false
+  let uid: string
+  try {
+    const decoded = await Admin.getInstance().auth.verifyIdToken(token, true)
+    uid = decoded.uid
+  } catch {
+    return respondUnauthorized(res, 'Invalid Firebase token')
   }
 
-  if (token !== validApiKey) {
-    respondUnauthorized(res, 'Invalid API key')
-    return false
-  }
+  if (!supportsAdminVersion(req)) return respondVersionUnsupported(res)
 
-  return true
+  try {
+    const user = await Container.getUserRecordRepository().findById(uid)
+    if (
+      !user ||
+      !(user.enabled_at > 0) ||
+      ![user.roles.admin, user.roles.operator, user.roles.superadmin].includes(true)
+    ) {
+      return respondForbidden(res)
+    }
+    req.staffUser = user
+    req.isAuthenticated = true
+    return next()
+  } catch {
+    console.error('Staff authorization profile lookup failed')
+    return respondServerConfigurationError(res)
+  }
 }
 
 export const requireAuth = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-  try {
-    if (!validateServerApiKey(req, res)) {
-      return
-    }
+  return authorizeStaff(req, res, next, true)
+}
 
-    const clientPlatform = String(req.headers['x-client-platform'] ?? '').trim()
-    const clientVersion = String(req.headers['x-client-version'] ?? '').trim()
-    if (clientPlatform !== 'admin' || !isAdminVersionSupported(clientVersion)) {
-      return respondVersionUnsupported(res)
-    }
+export const requireStaffToken = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  return authorizeStaff(req, res, next, false)
+}
 
-    req.isAuthenticated = true
-    next()
-  } catch (error) {
-    console.error('Authorization error:', error)
-    return res.status(500).json({
-      success: false,
-      message: 'Internal server error',
-      data: {},
-    })
-  }
+export function canManageUsers(req: AuthenticatedRequest): boolean {
+  return req.staffUser?.roles.admin === true || req.staffUser?.roles.superadmin === true
+}
+
+export const requireUserAdmin = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  if (!canManageUsers(req) && !req.legacyAdmin) return respondForbidden(res)
+  return next()
 }
 
 export const requireInternalAuth = (
@@ -96,21 +124,20 @@ export const requireInternalAuth = (
   res: Response,
   next: NextFunction
 ) => {
-  try {
-    if (!validateServerApiKey(req, res)) {
-      return
-    }
-
-    req.isAuthenticated = true
-    next()
-  } catch (error) {
-    console.error('Internal authorization error:', error)
-    return res.status(500).json({
-      success: false,
-      message: 'Internal server error',
-      data: {},
-    })
+  const token = bearerToken(req)
+  if (!token) return respondUnauthorized(res, 'Authorization header missing or invalid format')
+  if (!config.SERVER_API_KEY) {
+    console.error('SERVER_API_KEY environment variable not set')
+    return respondServerConfigurationError(res)
   }
+  if (
+    !matchesKey(token, config.SERVER_API_KEY) &&
+    !matchesKey(token, config.SERVER_API_PREVIOUS_KEY)
+  ) {
+    return respondUnauthorized(res, 'Invalid API key')
+  }
+  req.isAuthenticated = true
+  return next()
 }
 
 export const requireDriverAuth = async (

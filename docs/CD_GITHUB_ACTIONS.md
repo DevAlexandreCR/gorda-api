@@ -98,6 +98,19 @@ following to the environment.
 | Variable | `DEPLOY_PORT` | The SSH port, default `22` |
 | Variable | `API_DIR` | The PM2 working directory if different from `/var/www/gorda/api` |
 
+## Admin authentication rollout
+
+Set `META_APP_ID`, `META_APP_SECRET` and `META_GRAPH_API_VERSION` in the VPS
+`.env`. The API exchanges the Embedded Signup code and registers the webhook
+with Meta. The browser receives only phone metadata.
+
+For the first deployment, `LEGACY_ADMIN_API_KEY` can preserve access for the
+previous Admin build. Remove it once Hosting serves the Firebase-token build.
+To rotate `SERVER_API_KEY` without interrupting Functions, temporarily keep the
+old value as `SERVER_API_PREVIOUS_KEY`, deploy Functions with the new key, then
+remove the previous key and reload the API. Do not roll back to an Admin build
+that embeds either credential.
+
 ## 4. Roll back
 
 From **Actions → Deploy → Run workflow**, select `master` and enter the last
