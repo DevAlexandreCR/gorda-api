@@ -9,6 +9,7 @@ function baseFacts(overrides: Partial<AgentValidationFacts> = {}): AgentValidati
     hasLocationThisTurn: false,
     hasPendingPin: false,
     clientExists: false,
+    clientNameIsPlaceholder: false,
     placeConfirmed: false,
     sessionStatus: 'BOOKING',
     activeServiceStatus: null,
@@ -104,13 +105,42 @@ describe('validateAgentActions', () => {
       expect(result).toEqual({ accepted: [action], rejected: [] })
     })
 
-    it('rejects when a client already exists for the chat', () => {
+    it('rejects when a client already exists for the chat with a real name', () => {
       const action: AgentAction = { type: 'set_client_name', name: 'Ana' }
-      const result = validateAgentActions([action], baseFacts({ clientExists: true }))
+      const result = validateAgentActions(
+        [action],
+        baseFacts({ clientExists: true, clientNameIsPlaceholder: false })
+      )
 
       expect(result.accepted).toEqual([])
       expect(result.rejected).toEqual([
         { action: 'set_client_name("Ana")', reason: expect.any(String) },
+      ])
+    })
+
+    it('accepts when the client exists but the stored name is the placeholder (Name replaces the placeholder)', () => {
+      const action: AgentAction = { type: 'set_client_name', name: 'Carolina' }
+      const result = validateAgentActions(
+        [action],
+        baseFacts({ clientExists: true, clientNameIsPlaceholder: true })
+      )
+
+      expect(result).toEqual({ accepted: [action], rejected: [] })
+    })
+
+    it('rejects a second set_client_name once an earlier one in the same list replaced the placeholder', () => {
+      const actions: AgentAction[] = [
+        { type: 'set_client_name', name: 'Carolina' },
+        { type: 'set_client_name', name: 'Otro Nombre' },
+      ]
+      const result = validateAgentActions(
+        actions,
+        baseFacts({ clientExists: true, clientNameIsPlaceholder: true })
+      )
+
+      expect(result.accepted).toEqual([actions[0]])
+      expect(result.rejected).toEqual([
+        { action: 'set_client_name("Otro Nombre")', reason: expect.any(String) },
       ])
     })
   })

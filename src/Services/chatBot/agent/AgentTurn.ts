@@ -133,6 +133,9 @@ function buildValidationFacts(
     hasLocationThisTurn,
     hasPendingPin: session.state.pending_pin !== null,
     clientExists: context.client !== null,
+    // AgentContextBuilder maps a placeholder stored name to null (design D2),
+    // so a non-null client whose name reads null here is exactly that case.
+    clientNameIsPlaceholder: context.client !== null && context.client.name === null,
     placeConfirmed: context.session.place !== null,
     sessionStatus: context.session.status,
     activeServiceStatus: deriveActiveServiceStatus(context),

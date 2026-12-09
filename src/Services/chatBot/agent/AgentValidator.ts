@@ -22,6 +22,11 @@ export interface AgentValidationFacts {
   hasPendingPin: boolean
   // Whether a client already exists for this chat.
   clientExists: boolean
+  // Whether the existing client's stored name is the placeholder (design D2,
+  // ClientResolution.isPlaceholderClientName). Always false when clientExists
+  // is false. A placeholder client's name may still be replaced by
+  // set_client_name ("Name replaces the placeholder").
+  clientNameIsPlaceholder: boolean
   // Whether the session already has a confirmed place.
   placeConfirmed: boolean
   // Session status. The agent (and therefore the validator) only ever runs
@@ -64,6 +69,10 @@ interface RunningPreconditions {
   // Whether a client exists by the time this action would run, accounting
   // for a set_client_name accepted earlier in the same action list.
   clientExists: boolean
+  // Whether the client's stored name is still the placeholder by the time
+  // this action would run; flips to false once a set_client_name earlier in
+  // the same action list is accepted (it then holds a real name).
+  clientNameIsPlaceholder: boolean
   // Whether the place is confirmed by the time this action would run,
   // accounting for a set_place/set_place_from_location accepted earlier in
   // the same action list.
@@ -99,8 +108,8 @@ function rejectionReason(
     }
 
     case 'set_client_name': {
-      if (!running.clientExists) return null
-      return 'a client already exists for this chat'
+      if (!running.clientExists || running.clientNameIsPlaceholder) return null
+      return 'the client already has a name other than the placeholder'
     }
 
     case 'create_service': {
@@ -153,6 +162,7 @@ export function validateAgentActions(
 
   const running: RunningPreconditions = {
     clientExists: facts.clientExists,
+    clientNameIsPlaceholder: facts.clientNameIsPlaceholder,
     placeConfirmed: facts.placeConfirmed,
   }
 
@@ -165,7 +175,10 @@ export function validateAgentActions(
 
     accepted.push(action)
 
-    if (action.type === 'set_client_name') running.clientExists = true
+    if (action.type === 'set_client_name') {
+      running.clientExists = true
+      running.clientNameIsPlaceholder = false
+    }
     if (action.type === 'set_place' || action.type === 'set_place_from_location') {
       running.placeConfirmed = true
     }
