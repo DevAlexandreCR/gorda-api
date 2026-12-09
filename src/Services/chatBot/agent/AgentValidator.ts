@@ -51,6 +51,8 @@ function describeAction(action: AgentAction): string {
       return `set_place("${action.placeId}")`
     case 'set_comment':
       return `set_comment("${action.text}")`
+    case 'add_service_note':
+      return `add_service_note("${action.text}")`
     case 'create_service':
     case 'cancel_service':
     case 'insist_service':
@@ -136,6 +138,17 @@ function rejectionReason(
     case 'set_comment': {
       if (facts.serviceExists) {
         return 'a service already exists for this session; set_comment is only allowed before booking'
+      }
+      return null
+    }
+
+    // spec "Action vocabulary and deterministic validation": "add_service_note
+    // requires an active service" — the same notion of active service as
+    // cancel_service/insist_service (facts.activeServiceStatus), but with no
+    // further restriction on which of the two active statuses it is.
+    case 'add_service_note': {
+      if (facts.activeServiceStatus === null) {
+        return 'no active service to add a note to'
       }
       return null
     }

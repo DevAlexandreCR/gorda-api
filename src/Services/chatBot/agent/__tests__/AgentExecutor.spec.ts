@@ -53,6 +53,13 @@ jest.mock('../../deterministic/DeterministicHandlers', () => ({
   insistService: (...args: unknown[]) => mockInsistService(...args),
 }))
 
+// Flat singleton mock (ServiceRepository is `export default new X()`, so no
+// `__esModule`/`default` wrapper is needed — see DeterministicHandlers.spec.ts).
+const mockAppendComment = jest.fn()
+jest.mock('../../../../Repositories/ServiceRepository', () => ({
+  appendComment: (...args: unknown[]) => mockAppendComment(...args),
+}))
+
 import { executeAgentActions, AgentExecutorContext } from '../AgentExecutor'
 import { AgentAction } from '../AgentPrompt'
 import { WpMessage } from '../../../../Types/WpMessage'
@@ -401,6 +408,39 @@ describe('AgentExecutor.executeAgentActions', () => {
         suppressReply: false,
         escalated: true,
       })
+    })
+  })
+
+  // chatbot-agent-conversation spec, "Late notes reach the driver" / design D6.
+  describe('add_service_note', () => {
+    it('Reference after booking: delegates to ServiceRepository.appendComment and reports it executed', async () => {
+      const session = buildSession({ service_id: 'svc-1' })
+      const ctx = buildCtx()
+      mockAppendComment.mockResolvedValue(true)
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'add_service_note', text: 'es la casa verde de dos pisos' }] as AgentAction[],
+        ctx
+      )
+
+      expect(mockAppendComment).toHaveBeenCalledWith('svc-1', 'es la casa verde de dos pisos')
+      expect(result).toEqual({ executed: ['add_service_note'], suppressReply: false })
+    })
+
+    it('Note limit reached: is NOT reported executed when appendComment reports the bound was hit', async () => {
+      const session = buildSession({ service_id: 'svc-1' })
+      const ctx = buildCtx()
+      mockAppendComment.mockResolvedValue(false)
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'add_service_note', text: 'una referencia más' }] as AgentAction[],
+        ctx
+      )
+
+      expect(mockAppendComment).toHaveBeenCalledWith('svc-1', 'una referencia más')
+      expect(result).toEqual({ executed: [], suppressReply: false })
     })
   })
 

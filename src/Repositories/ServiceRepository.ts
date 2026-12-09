@@ -2,6 +2,14 @@ import Database from '../Services/firebase/Database'
 import { ServiceInterface } from '../Interfaces/ServiceInterface'
 import { DataSnapshot } from 'firebase-admin/lib/database'
 
+// Design D6 ("After booking the agent cannot book") / D10 (assistant flow,
+// task 8.2's optional notes share the same bound): notes are segments of
+// `services/<id>/comment` joined with " | ". Both bounds are checked against
+// the candidate joined string, so whichever is hit first stops further growth.
+const MAX_SERVICE_NOTES = 3
+const MAX_SERVICE_COMMENT_LENGTH = 240
+const NOTE_SEPARATOR = ' | '
+
 class ServiceRepository {
   public async findServiceById(serviceId: string): Promise<ServiceInterface> {
     return new Promise((resolve, reject) => {
@@ -69,6 +77,38 @@ class ServiceRepository {
       if (serviceId) return serviceId
     }
     return null
+  }
+
+  // design D6/D10, task 5.5 (reused by task 8.2's assistant-flow notes): appends
+  // `note` to the service's comment, joined with " | ", inside an RTDB
+  // transaction on `services/<id>/comment` so two concurrent appends (an agent
+  // note and an assistant-flow note landing in the same instant) cannot clobber
+  // each other. Existing notes are the current value split on the same
+  // separator — this also counts an initial booking comment (a single,
+  // unseparated string) as the first note. Once the bound would be exceeded —
+  // three notes, or 240 characters in the joined result — the transaction's
+  // update function returns `undefined`, which aborts it with no write
+  // (firebase-admin semantics, same pattern as DriverRepository.removeIfStale):
+  // the comment does not grow further and the limit can be reached from either
+  // side (note count or total length) without extra bookkeeping. Returns
+  // whether the note was actually appended, so callers can tell a note from one
+  // that was silently dropped at the limit (e.g. AgentExecutor only reports
+  // `add_service_note` as executed when this is true).
+  public async appendComment(serviceId: string, note: string): Promise<boolean> {
+    const result = await Database.dbServices()
+      .child(serviceId)
+      .child('comment')
+      .transaction((current: string | null) => {
+        const existingNotes = current ? current.split(NOTE_SEPARATOR) : []
+        if (existingNotes.length >= MAX_SERVICE_NOTES) return undefined
+
+        const candidate = [...existingNotes, note].join(NOTE_SEPARATOR)
+        if (candidate.length > MAX_SERVICE_COMMENT_LENGTH) return undefined
+
+        return candidate
+      })
+
+    return result.committed
   }
 
   private async findMostRecentServiceIdByStatus(

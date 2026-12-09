@@ -136,6 +136,10 @@ const mockServiceRepoCreate = jest.fn(async (...args: unknown[]) => {
   return { ...service, id: 'service-1' }
 })
 const mockServiceRepoUpdateStatus = jest.fn(async (..._args: unknown[]) => undefined)
+// Task 5.5: AgentExecutor now calls ServiceRepository.appendComment for
+// add_service_note. No golden scenario below emits that action yet, so this is
+// mocked defensively only (no accidental real DB/RTDB call possible).
+const mockServiceRepoAppendComment = jest.fn(async (..._args: unknown[]) => true)
 
 // Flat singleton mocks (ServiceRepository/SessionRepository are `export default new X()`):
 // no `__esModule: true` needed since the factory return is not nested under `default`
@@ -144,6 +148,7 @@ jest.mock('../../../../Repositories/ServiceRepository', () => ({
   findServiceById: (...args: unknown[]) => mockFindServiceById(...args),
   create: (...args: unknown[]) => mockServiceRepoCreate(...args),
   updateStatus: (...args: unknown[]) => mockServiceRepoUpdateStatus(...args),
+  appendComment: (...args: unknown[]) => mockServiceRepoAppendComment(...args),
 }))
 
 const mockSessionRepoAddMsg = jest.fn(async (..._args: unknown[]) => undefined)

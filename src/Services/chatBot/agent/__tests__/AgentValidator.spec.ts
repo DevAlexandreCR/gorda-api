@@ -250,6 +250,48 @@ describe('validateAgentActions', () => {
     })
   })
 
+  // chatbot-agent-conversation spec, "Late notes reach the driver" / design D6.
+  describe('add_service_note', () => {
+    it('accepts when an active service exists and the session is REQUESTING_SERVICE', () => {
+      const action: AgentAction = { type: 'add_service_note', text: 'es la casa verde' }
+      const result = validateAgentActions(
+        [action],
+        baseFacts({
+          sessionStatus: 'REQUESTING_SERVICE',
+          activeServiceStatus: 'REQUESTING_SERVICE',
+        })
+      )
+
+      expect(result).toEqual({ accepted: [action], rejected: [] })
+    })
+
+    it('accepts when an active service exists and the session is SERVICE_IN_PROGRESS', () => {
+      const action: AgentAction = { type: 'add_service_note', text: 'es la casa verde' }
+      const result = validateAgentActions(
+        [action],
+        baseFacts({
+          sessionStatus: 'SERVICE_IN_PROGRESS',
+          activeServiceStatus: 'SERVICE_IN_PROGRESS',
+        })
+      )
+
+      expect(result).toEqual({ accepted: [action], rejected: [] })
+    })
+
+    it('rejects when there is no active service', () => {
+      const action: AgentAction = { type: 'add_service_note', text: 'es la casa verde' }
+      const result = validateAgentActions(
+        [action],
+        baseFacts({ sessionStatus: 'BOOKING', activeServiceStatus: null })
+      )
+
+      expect(result.accepted).toEqual([])
+      expect(result.rejected).toEqual([
+        { action: 'add_service_note("es la casa verde")', reason: expect.any(String) },
+      ])
+    })
+  })
+
   describe('set_comment and escalate_support', () => {
     it('are valid while the session is in BOOKING with no service yet', () => {
       const actions: AgentAction[] = [

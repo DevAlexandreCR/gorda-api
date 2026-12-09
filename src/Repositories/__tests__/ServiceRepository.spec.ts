@@ -24,16 +24,25 @@ jest.mock('../../Services/firebase/Database', () => {
   // findActiveServiceId tests) so each `.orderByChild(x).equalTo(y).once('value', ...)`
   // resolves to its own fixture snapshot.
   const queryResults = new Map<string, Record<string, unknown>[]>()
+  // Task 5.5 (ServiceRepository.appendComment): a minimal in-memory RTDB
+  // simulation keyed by the `.child(...)` path (e.g. "svc-1/comment"), so a
+  // `.child(serviceId).child('comment').transaction(fn)` round-trips through
+  // the same `fn` the real repository passes, exactly like firebase-admin's
+  // transaction(current) => next | undefined contract (DriverRepository.spec
+  // precedent): returning `undefined` aborts with no write.
+  const nodeValues = new Map<string, string | null>()
 
   function keyFor(params: QueryParams): string {
     return `${params.orderBy ?? ''}:${params.equalTo ?? ''}`
   }
 
-  function createQueryNode(params: QueryParams) {
+  function createQueryNode(params: QueryParams, path = '') {
     return {
-      orderByChild: (field: string) => createQueryNode({ ...params, orderBy: field }),
-      limitToLast: (n: number) => createQueryNode({ ...params, limit: n }),
-      equalTo: (value: string) => createQueryNode({ ...params, equalTo: value }),
+      orderByChild: (field: string) => createQueryNode({ ...params, orderBy: field }, path),
+      limitToLast: (n: number) => createQueryNode({ ...params, limit: n }, path),
+      equalTo: (value: string) => createQueryNode({ ...params, equalTo: value }, path),
+      child: (childPath: string) =>
+        createQueryNode(params, path ? `${path}/${childPath}` : childPath),
       on: (eventType: string, cb: (...args: unknown[]) => void) => {
         onCalls.push({ params: { ...params }, eventType, cb })
       },
@@ -53,6 +62,15 @@ jest.mock('../../Services/firebase/Database', () => {
           },
         })
       },
+      transaction: async (updateFn: (current: string | null) => string | null | undefined) => {
+        const current = nodeValues.has(path) ? (nodeValues.get(path) ?? null) : null
+        const next = updateFn(current)
+        if (next === undefined) {
+          return { committed: false, snapshot: { val: () => current } }
+        }
+        nodeValues.set(path, next)
+        return { committed: true, snapshot: { val: () => next } }
+      },
     }
   }
 
@@ -66,6 +84,11 @@ jest.mock('../../Services/firebase/Database', () => {
         queryResults.set(`${orderBy}:${equalTo}`, records)
       },
       __clearQueryResults: () => queryResults.clear(),
+      __setNodeValue: (path: string, value: string | null) => {
+        nodeValues.set(path, value)
+      },
+      __getNodeValue: (path: string) => nodeValues.get(path) ?? null,
+      __clearNodeValues: () => nodeValues.clear(),
     },
   }
 })
@@ -217,5 +240,72 @@ describe('ServiceRepository.findActiveServiceId (design D9, task 7.2)', () => {
     const result = await ServiceRepository.findActiveServiceId('client-1', 'wp-1')
 
     expect(result).toBeNull()
+  })
+})
+
+// chatbot-agent-conversation spec, "Late notes reach the driver" / design D6,
+// reused by task 8.2's assistant-flow notes (design D10).
+describe('ServiceRepository.appendComment (task 5.5, design D6)', () => {
+  beforeEach(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__clearNodeValues()
+  })
+
+  // Scenario: "Reference after booking".
+  it('appends the note to an existing comment, preserving it, joined with " | "', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-1/comment', 'edificio natura')
+
+    const appended = await ServiceRepository.appendComment('svc-1', 'es la casa verde de dos pisos')
+
+    expect(appended).toBe(true)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((Database as any).__getNodeValue('svc-1/comment')).toBe(
+      'edificio natura | es la casa verde de dos pisos'
+    )
+  })
+
+  it('creates the comment when the service has none yet', async () => {
+    const appended = await ServiceRepository.appendComment('svc-1', 'primer aviso')
+
+    expect(appended).toBe(true)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((Database as any).__getNodeValue('svc-1/comment')).toBe('primer aviso')
+  })
+
+  // Scenario: "Note limit reached" — the note-count bound (three notes).
+  it('stops growing once three notes have already been recorded', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-1/comment', 'uno | dos | tres')
+
+    const appended = await ServiceRepository.appendComment('svc-1', 'cuatro')
+
+    expect(appended).toBe(false)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((Database as any).__getNodeValue('svc-1/comment')).toBe('uno | dos | tres')
+  })
+
+  // Scenario: "Note limit reached" — the length bound (240 characters total).
+  it('stops growing once the joined comment would exceed 240 characters', async () => {
+    const longComment = 'a'.repeat(235)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-1/comment', longComment)
+
+    const appended = await ServiceRepository.appendComment('svc-1', 'una referencia larga')
+
+    expect(appended).toBe(false)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((Database as any).__getNodeValue('svc-1/comment')).toBe(longComment)
+  })
+
+  it('operates on the given service id only, independent of other services', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-other/comment', 'uno | dos | tres')
+
+    const appended = await ServiceRepository.appendComment('svc-1', 'nota')
+
+    expect(appended).toBe(true)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((Database as any).__getNodeValue('svc-1/comment')).toBe('nota')
   })
 })

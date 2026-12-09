@@ -1,6 +1,7 @@
 import Session from '../../../Models/Session'
 import Container from '../../../Container/Container'
 import MessageHelper from '../../../Helpers/MessageHelper'
+import ServiceRepository from '../../../Repositories/ServiceRepository'
 import { Store } from '../../store/Store'
 import { WpMessage } from '../../../Types/WpMessage'
 import { PlaceInterface } from '../../../Interfaces/PlaceInterface'
@@ -182,6 +183,23 @@ export async function executeAgentActions(
         // present, so the model's output can never itself trigger a write.
         executed.push(action.type)
         break
+
+      case 'add_service_note': {
+        // AgentValidator (design D6) already requires an active service before
+        // accepting this action, so session.service_id is set here. Only
+        // report it as executed when the note actually landed (design D6/D10,
+        // ServiceRepository.appendComment): once the bound (three notes, 240
+        // characters) is reached, appendComment aborts its transaction and
+        // returns false, and the note is silently dropped for this turn.
+        const appended = await ServiceRepository.appendComment(
+          session.service_id as string,
+          action.text
+        )
+        if (appended) {
+          executed.push(action.type)
+        }
+        break
+      }
 
       case 'cancel_service':
         await cancelService(session.service_id, session)

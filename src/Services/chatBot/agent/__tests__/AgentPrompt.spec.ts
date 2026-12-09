@@ -64,6 +64,7 @@ describe('AgentPrompt', () => {
       'set_place',
       'set_comment',
       'create_service',
+      'add_service_note',
       'cancel_service',
       'insist_service',
       'escalate_support',

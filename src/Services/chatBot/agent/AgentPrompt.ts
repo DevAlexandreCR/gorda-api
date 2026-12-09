@@ -36,6 +36,7 @@ export type AgentAction =
   | { type: 'set_place'; placeId: string }
   | { type: 'set_comment'; text: string }
   | { type: 'create_service' }
+  | { type: 'add_service_note'; text: string }
   | { type: 'cancel_service' }
   | { type: 'insist_service' }
   | { type: 'escalate_support' }
@@ -85,6 +86,7 @@ export const AGENT_OUTPUT_JSON_SCHEMA: JsonSchemaFormat = {
             actionVariant('set_place', { placeId: { type: 'string' } }),
             actionVariant('set_comment', { text: { type: 'string' } }),
             actionVariant('create_service'),
+            actionVariant('add_service_note', { text: { type: 'string' } }),
             actionVariant('cancel_service'),
             actionVariant('insist_service'),
             actionVariant('escalate_support'),
