@@ -336,6 +336,84 @@ describe('runAgentTurn (chatbot-agent-conversation, task 2.8)', () => {
     expect('autoBooked' in JSON.parse(agentTurnLogs[0][0] as string)).toBe(false)
   })
 
+  // design D8 / task 5.6: cancel_service/insist_service speak only through the
+  // catalog (CANCELED/INSISTING, design D13) — the executor (mocked here) suppresses
+  // the model's own reply and, for cancel_service, reports sessionEnded. This is the
+  // fix for the retired silent-failure bug: previously the reply would still be sent
+  // here, hitting session.assertTurnStillValid downstream and throwing
+  // DiscardedTurnError('completed') once cancelService had already moved the session
+  // to COMPLETED — dropping the reply, leaving the inbound batch unprocessed and
+  // skipping the agent_turn log. Asserting no send at all, the turn resolving
+  // normally (not rejecting), and exactly one agent_turn log line together is what
+  // proves Session.processMessage would mark the batch processed instead.
+  it('cancel_service: no send at all, the turn resolves normally, and exactly one agent_turn log line carries sessionEnded', async () => {
+    const session = buildSession()
+    const message = buildMessage()
+    const client = buildClient()
+    client.createResponse.mockResolvedValueOnce(
+      finalResult({
+        reply: 'ya no lo necesito, conseguí otro',
+        actions: [{ type: 'cancel_service' }],
+      })
+    )
+    mockValidateAgentActions.mockReturnValueOnce({
+      accepted: [{ type: 'cancel_service' }],
+      rejected: [],
+    })
+    mockExecuteAgentActions.mockResolvedValueOnce({
+      executed: ['cancel_service'],
+      suppressReply: true,
+      sessionEnded: true,
+    })
+
+    const outcome = await runAgentTurn(session as any, message, {
+      client: client as any,
+      model: 'gpt-test',
+    })
+
+    expect(mockSendGatedMessage).not.toHaveBeenCalled()
+    expect(outcome.fallback).toBe(false)
+    expect(outcome.actions).toEqual(['cancel_service'])
+    expect(outcome.sessionEnded).toBe(true)
+
+    const agentTurnLogs = consoleLogSpy.mock.calls.filter(
+      (call) => JSON.parse(call[0] as string).event === 'agent_turn'
+    )
+    expect(agentTurnLogs).toHaveLength(1)
+    expect(JSON.parse(agentTurnLogs[0][0] as string)).toMatchObject({
+      event: 'agent_turn',
+      actions: ['cancel_service'],
+      fallback: false,
+      sessionEnded: true,
+    })
+  })
+
+  it('insist_service: suppresses the reply with no sessionEnded (the session stays active)', async () => {
+    const session = buildSession()
+    const message = buildMessage()
+    const client = buildClient()
+    client.createResponse.mockResolvedValueOnce(
+      finalResult({ reply: 'sigue buscando porfa', actions: [{ type: 'insist_service' }] })
+    )
+    mockValidateAgentActions.mockReturnValueOnce({
+      accepted: [{ type: 'insist_service' }],
+      rejected: [],
+    })
+    mockExecuteAgentActions.mockResolvedValueOnce({
+      executed: ['insist_service'],
+      suppressReply: true,
+    })
+
+    const outcome = await runAgentTurn(session as any, message, {
+      client: client as any,
+      model: 'gpt-test',
+    })
+
+    expect(mockSendGatedMessage).not.toHaveBeenCalled()
+    expect(outcome.fallback).toBe(false)
+    expect(outcome.sessionEnded).toBeUndefined()
+  })
+
   it('budget exhaustion: refuses the call once AGENT_MAX_TOOL_CALLS is spent and forces a toolChoice:"none" finalize', async () => {
     const session = buildSession()
     const message = buildMessage()

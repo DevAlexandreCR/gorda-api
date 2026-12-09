@@ -188,6 +188,7 @@ import { AgentAction, AgentOutput } from '../../agent/AgentPrompt'
 import { OpenAIResponsesResult } from '../../agent/OpenAIResponsesClient'
 import { MessagesEnum } from '../../MessagesEnum'
 import MessageHelper from '../../../../Helpers/MessageHelper'
+import { DiscardedTurnError } from '../../turns/DiscardedTurnError'
 
 // ---- Session / message builders -------------------------------------------------
 
@@ -291,6 +292,7 @@ const setPlace = (placeId: string): AgentAction => ({ type: 'set_place', placeId
 const setComment = (text: string): AgentAction => ({ type: 'set_comment', text })
 const createServiceAction = (): AgentAction => ({ type: 'create_service' })
 const escalateSupport = (): AgentAction => ({ type: 'escalate_support' })
+const cancelServiceAction = (): AgentAction => ({ type: 'cancel_service' })
 
 // Reads the developer-role JSON context item off one createResponse call's `input`
 // (design D2: history items, one developer item with the JSON context, then the
@@ -890,6 +892,94 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     expect(session.sendMessage).toHaveBeenCalledTimes(1)
     expect(session.sendMessage.mock.calls[0][0].message).toBe('Tu servicio ya está en camino.')
     expect(session.status).toBe('REQUESTING_SERVICE')
+  })
+
+  // chatbot-agent-conversation spec, "Cancel and insist turns speak only through the
+  // catalog", scenario "Free-text cancel" / design D8, D13 (task 5.6): the agent's own
+  // cancel_service action (not the deterministic classifier, which never matches this
+  // phrasing — design D9 requires a form of "cancelar") runs cancelService for real
+  // here, completing the session mid-turn. Before this task's fix, the turn would then
+  // still attempt to send the model's reply, which hits session.assertTurnStillValid
+  // and throws DiscardedTurnError('completed') (design D8 context) — reproduced below
+  // by giving the session mock the real class's completed-check semantics instead of
+  // the suite's usual always-resolve stub, so this test fails if that regression comes
+  // back.
+  it('11) free-text cancel ends the session cleanly: no send, the turn completes normally, and exactly one agent_turn log line', async () => {
+    const session = buildSession({
+      status: 'REQUESTING_SERVICE',
+      service_id: 'service-1',
+      place: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+    })
+    session.assertTurnStillValid = jest.fn(async () => {
+      if (session.status === 'COMPLETED') {
+        throw new DiscardedTurnError('completed')
+      }
+    })
+    storeState.client = { id: 'client-1', name: 'Ana', phone: '+573001234567', photoUrl: '' }
+    storeState.service = {
+      id: 'service-1',
+      status: 'pending',
+      driver_id: null,
+      vehicle: null,
+      created_at: Math.floor(Date.now() / 1000) - 60,
+      metadata: {},
+      client_id: '573001234567',
+      wp_client_id: 'wp-1',
+      start_loc: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+      end_loc: null,
+      phone: '+573001234567',
+      name: 'Ana',
+      comment: null,
+      amount: null,
+    }
+    storeState.serviceMissing = false
+
+    mockCreateResponse.mockResolvedValueOnce(
+      finalResult('ya no lo necesito, conseguí otro', [cancelServiceAction()])
+    )
+
+    const consoleLogSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+
+    await turn(session, textMessage('msg-1', 'ya no lo necesito, conseguí otro'))
+
+    // (a) no send: neither the agent's own reply nor anything else went out this turn
+    // (the CANCELED catalog message, sent by the RTDB-driven path, is out of scope).
+    expect(session.sendMessage).not.toHaveBeenCalled()
+
+    // (b) the service was actually canceled and the session completed.
+    expect(mockServiceRepoUpdateStatus).toHaveBeenCalledWith('service-1', 'canceled')
+    expect(session.status).toBe('COMPLETED')
+
+    // (c) the turn resolved normally (did not reject with DiscardedTurnError) — exactly
+    // what lets Session.processMessage mark the inbound batch processed instead of
+    // leaving it for a later turn to re-merge. Read the recorded calls BEFORE
+    // restoring: mockRestore() also clears mock.calls.
+    const agentTurnLogs = consoleLogSpy.mock.calls.filter(
+      (call) => JSON.parse(call[0] as string).event === 'agent_turn'
+    )
+    consoleLogSpy.mockRestore()
+
+    expect(agentTurnLogs).toHaveLength(1)
+    expect(JSON.parse(agentTurnLogs[0][0] as string)).toMatchObject({
+      event: 'agent_turn',
+      actions: ['cancel_service'],
+      fallback: false,
+      sessionEnded: true,
+    })
   })
 })
 

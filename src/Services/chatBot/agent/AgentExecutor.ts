@@ -60,6 +60,13 @@ export interface ExecutionResult {
   // service this turn — logged on the `agent_turn` line as `autoBooked: true`
   // (AgentTurn). True whether or not the model's output contained `create_service`.
   autoBooked?: boolean
+  // Set when `cancel_service` executed this turn (design D8, task 5.6): the
+  // session moved to COMPLETED mid-turn. AgentTurn skips every further gated
+  // send once this is set, logs it on the `agent_turn` line, and otherwise
+  // returns normally so Session.processMessage marks the inbound batch
+  // processed — the `CANCELED` catalog message, not the agent's own reply,
+  // is the only confirmation the customer gets (design D13).
+  sessionEnded?: boolean
 }
 
 async function applySetClientName(session: Session, name: string): Promise<void> {
@@ -156,6 +163,7 @@ export async function executeAgentActions(
   const executed: AgentActionType[] = []
   let suppressReply = false
   let escalated = false
+  let sessionEnded = false
 
   for (const action of acceptedActions) {
     switch (action.type) {
@@ -202,13 +210,26 @@ export async function executeAgentActions(
       }
 
       case 'cancel_service':
+        // Design D8: cancel/insist turns speak only through the catalog
+        // (CANCELED/INSISTING, design D13) — the model's own reply for this
+        // turn must never be sent, so this action always suppresses it.
+        // cancelService completes the session (session.setStatus(COMPLETED)
+        // above), which is exactly the condition that used to make the reply
+        // send downstream throw DiscardedTurnError('completed'); sessionEnded
+        // tells AgentTurn to skip that send instead of attempting it.
         await cancelService(session.service_id, session)
         executed.push(action.type)
+        suppressReply = true
+        sessionEnded = true
         break
 
       case 'insist_service':
+        // Design D8: same reply suppression as cancel_service — INSISTING is
+        // the only confirmation, sent by insistService itself via
+        // ctx.sendMessage above. The session stays active, so no sessionEnded.
         await insistService(session.service_id, session, ctx.sendMessage)
         executed.push(action.type)
+        suppressReply = true
         break
 
       case 'escalate_support':
@@ -227,5 +248,6 @@ export async function executeAgentActions(
     suppressReply,
     ...(escalated ? { escalated: true } : {}),
     ...(autoBooked ? { autoBooked: true } : {}),
+    ...(sessionEnded ? { sessionEnded: true } : {}),
   }
 }

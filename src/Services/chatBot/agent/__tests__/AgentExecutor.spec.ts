@@ -444,22 +444,41 @@ describe('AgentExecutor.executeAgentActions', () => {
     })
   })
 
-  it('cancel_service: delegates to DeterministicHandlers.cancelService', async () => {
+  // Design D8 (task 5.6): cancel_service/insist_service speak only through the
+  // catalog (CANCELED/INSISTING, design D13), so the executor must suppress the
+  // model's own reply for both, and report sessionEnded only for cancel_service —
+  // the signal AgentTurn uses to skip the reply send entirely instead of hitting
+  // the retired DiscardedTurnError('completed') bug (design D8 context).
+  it('cancel_service: delegates to DeterministicHandlers.cancelService, suppresses the reply and reports sessionEnded', async () => {
     const session = buildSession()
     const ctx = buildCtx()
 
-    await executeAgentActions(session as any, [{ type: 'cancel_service' }] as AgentAction[], ctx)
+    const result = await executeAgentActions(
+      session as any,
+      [{ type: 'cancel_service' }] as AgentAction[],
+      ctx
+    )
 
     expect(mockCancelService).toHaveBeenCalledWith(session.service_id, session)
+    expect(result).toEqual({
+      executed: ['cancel_service'],
+      suppressReply: true,
+      sessionEnded: true,
+    })
   })
 
-  it('insist_service: delegates to DeterministicHandlers.insistService with the turn sendMessage', async () => {
+  it('insist_service: delegates to DeterministicHandlers.insistService with the turn sendMessage and suppresses the reply', async () => {
     const session = buildSession()
     const ctx = buildCtx()
 
-    await executeAgentActions(session as any, [{ type: 'insist_service' }] as AgentAction[], ctx)
+    const result = await executeAgentActions(
+      session as any,
+      [{ type: 'insist_service' }] as AgentAction[],
+      ctx
+    )
 
     expect(mockInsistService).toHaveBeenCalledWith(session.service_id, session, ctx.sendMessage)
+    expect(result).toEqual({ executed: ['insist_service'], suppressReply: true })
   })
 
   it('escalate_support: moves the session to SUPPORT and reports escalated', async () => {

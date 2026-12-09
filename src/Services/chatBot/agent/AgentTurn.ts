@@ -74,6 +74,10 @@ export interface AgentTurnOutcome {
   // Set when AgentExecutor's automatic-booking check actually booked a service
   // this turn (design D1, task 5.2) — logged on the `agent_turn` line.
   autoBooked?: boolean
+  // Set when `cancel_service` executed this turn (design D8, task 5.6) —
+  // logged on the `agent_turn` line. The turn still returns normally (never
+  // throws) so Session.processMessage marks the inbound batch processed.
+  sessionEnded?: boolean
 }
 
 // Task 2.9 / design D9: exactly one structured log line per completed turn
@@ -93,6 +97,7 @@ function logAgentTurn(session: Session, messageId: string, outcome: AgentTurnOut
       latencyMs: outcome.latencyMs,
       fallback: outcome.fallback,
       ...(outcome.autoBooked ? { autoBooked: true } : {}),
+      ...(outcome.sessionEnded ? { sessionEnded: true } : {}),
     })
   )
 }
@@ -372,8 +377,16 @@ export async function runAgentTurn(
     // pre-set by TurnDispatcher.handleBookingPin before runAgentTurn was even called,
     // so it simply gets no special treatment here.
     {
+      // Design D8: once cancel_service has ended the session this turn, no further
+      // gated send is attempted at all — result.suppressReply is already true for
+      // this case (AgentExecutor), but result.sessionEnded is checked explicitly too
+      // so this gate stays correct even if a future gated send is added below it.
+      // Attempting one here is exactly the retired bug: cancelService completes the
+      // session, and the send would hit session.assertTurnStillValid, which throws
+      // DiscardedTurnError('completed') — dropping the reply, leaving the inbound
+      // messages unprocessed, and skipping the agent_turn log entirely.
       const reply = loopResult.output.reply?.trim() ?? ''
-      if (!result.suppressReply && reply !== '') {
+      if (!result.suppressReply && !result.sessionEnded && reply !== '') {
         const replyMessage = buildReplyMessage(reply)
 
         // Render search_place candidates as a selectable list instead of leaving the
@@ -404,6 +417,7 @@ export async function runAgentTurn(
       latencyMs: now() - startedAt,
       model,
       ...(result.autoBooked ? { autoBooked: true } : {}),
+      ...(result.sessionEnded ? { sessionEnded: true } : {}),
     }
     logAgentTurn(session, currentMessage.id, outcome)
     return outcome
