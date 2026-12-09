@@ -1,14 +1,16 @@
 // Mock Session before any module that triggers the circular Session <-> SessionRepository
 // dependency, same as ServiceBooking.spec.ts: RebookService only needs the
-// STATUS_REQUESTING_SERVICE constant.
+// STATUS_REQUESTING_SERVICE / STATUS_BOOKING constants.
 jest.mock('../../../../Models/Session', () => ({
   __esModule: true,
-  default: { STATUS_REQUESTING_SERVICE: 'requesting_service' },
+  default: { STATUS_REQUESTING_SERVICE: 'requesting_service', STATUS_BOOKING: 'booking' },
 }))
 
 const mockConsumeRebookTicket = jest.fn()
+const mockInvalidateRebookTicket = jest.fn()
 jest.mock('../RebookTicketStore', () => ({
   consumeRebookTicket: (...args: unknown[]) => mockConsumeRebookTicket(...args),
+  invalidateRebookTicket: (...args: unknown[]) => mockInvalidateRebookTicket(...args),
 }))
 
 jest.mock('../../../../Repositories/ServiceRepository', () => ({
@@ -32,16 +34,23 @@ jest.mock('../../../store/Store', () => ({
     getInstance: jest.fn(() => ({
       getWhatsAppClient: mockGetWhatsAppClient,
       wpClients: mockWpClients,
+      findCountryByCity: jest.fn().mockReturnValue('colombia'),
     })),
   },
+}))
+
+jest.mock('../../Messages', () => ({
+  getSingleMessage: jest.fn(),
 }))
 
 import { rebookExpiredService } from '../RebookService'
 import ServiceRepository from '../../../../Repositories/ServiceRepository'
 import { PlaceInterface } from '../../../../Interfaces/PlaceInterface'
+import * as Messages from '../../Messages'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const MockedContainer = require('../../../../Container/Container').default
+const mockSendMessage = jest.fn().mockResolvedValue(undefined)
 
 const place: PlaceInterface = {
   id: 'place-1',
@@ -60,6 +69,7 @@ function buildMockSession() {
   return {
     setService: jest.fn().mockResolvedValue(undefined),
     setStatus: jest.fn().mockResolvedValue(undefined),
+    assertTurnStillValid: jest.fn().mockResolvedValue(undefined),
   }
 }
 
@@ -74,9 +84,18 @@ describe('rebookExpiredService (design D13, task 7.5)', () => {
     mockCountFn.mockResolvedValue(3)
     MockedContainer.getServiceHistoryRepository.mockReturnValue({ count: mockCountFn })
     mockWpClients['wp-1'] = { chatBot: true, assistant: false }
+    mockSendMessage.mockClear()
     ;(ServiceRepository.create as jest.Mock).mockImplementation((service) =>
       Promise.resolve({ ...service, id: 'svc-new' })
     )
+    ;(Messages.getSingleMessage as jest.Mock).mockReturnValue({
+      id: 'ERROR_CREATING_SERVICE',
+      name: 'ERROR_CREATING_SERVICE',
+      message: 'No pudimos crear tu servicio',
+      enabled: true,
+      description: '',
+      interactive: null,
+    })
   })
 
   // Spec scenario "Too late" / "Customer had canceled": with no live ticket, nothing is
@@ -84,7 +103,7 @@ describe('rebookExpiredService (design D13, task 7.5)', () => {
   it('does nothing when there is no live ticket', async () => {
     mockConsumeRebookTicket.mockReturnValue(null)
 
-    await rebookExpiredService('wp-1', 'chat-1', undefined)
+    await rebookExpiredService('wp-1', 'chat-1', undefined, mockSendMessage)
 
     expect(ServiceRepository.create).not.toHaveBeenCalled()
     expect(mockCreateLinkedSession).not.toHaveBeenCalled()
@@ -96,19 +115,21 @@ describe('rebookExpiredService (design D13, task 7.5)', () => {
   it('chatBot line, no session: creates the service and a linked REQUESTING_SERVICE session', async () => {
     mockConsumeRebookTicket.mockReturnValue(buildTicket())
 
-    await rebookExpiredService('wp-1', '573001234567', undefined)
+    await rebookExpiredService('wp-1', '573001234567', undefined, mockSendMessage)
 
     expect(ServiceRepository.create).toHaveBeenCalledTimes(1)
     const capturedService = (ServiceRepository.create as jest.Mock).mock.calls[0][0]
     expect(capturedService.wp_client_id).toBe('wp-1')
     expect(capturedService.client_id).toBe('573001234567')
-    expect(capturedService.start_loc).toBe(place)
+    // Fix F3: start_loc is now normalized with city/country, same as bookService.
+    expect(capturedService.start_loc).toEqual({ ...place, city: 'popayan', country: 'colombia' })
     expect(capturedService.comment).toBe('Al lado del banco')
     expect(capturedService.name).toBe('Juan')
     expect(capturedService.phone).toBe('573001234567')
 
     expect(mockGetWhatsAppClient).toHaveBeenCalledWith('wp-1')
     expect(mockCreateLinkedSession).toHaveBeenCalledWith('573001234567', 'svc-new')
+    expect(mockSendMessage).not.toHaveBeenCalled()
   })
 
   // assistant line, no session: the service is still created (place, comment, client data
@@ -117,7 +138,7 @@ describe('rebookExpiredService (design D13, task 7.5)', () => {
     mockWpClients['wp-1'] = { chatBot: false, assistant: true }
     mockConsumeRebookTicket.mockReturnValue(buildTicket())
 
-    await rebookExpiredService('wp-1', '573001234567', undefined)
+    await rebookExpiredService('wp-1', '573001234567', undefined, mockSendMessage)
 
     expect(ServiceRepository.create).toHaveBeenCalledTimes(1)
     expect(mockGetWhatsAppClient).not.toHaveBeenCalled()
@@ -130,19 +151,21 @@ describe('rebookExpiredService (design D13, task 7.5)', () => {
     mockConsumeRebookTicket.mockReturnValue(buildTicket())
     const session = buildMockSession()
 
-    await rebookExpiredService('wp-1', '573001234567', session as any)
+    await rebookExpiredService('wp-1', '573001234567', session as any, mockSendMessage)
 
     expect(ServiceRepository.create).toHaveBeenCalledTimes(1)
+    expect(session.assertTurnStillValid).toHaveBeenCalledTimes(1)
     expect(session.setService).toHaveBeenCalledWith('svc-new')
     expect(session.setStatus).toHaveBeenCalledWith('requesting_service')
     expect(mockGetWhatsAppClient).not.toHaveBeenCalled()
     expect(mockCreateLinkedSession).not.toHaveBeenCalled()
+    expect(mockSendMessage).not.toHaveBeenCalled()
   })
 
   it('omits comment when the ticket carries none', async () => {
     mockConsumeRebookTicket.mockReturnValue({ ...buildTicket(), comment: null })
 
-    await rebookExpiredService('wp-1', '573001234567', undefined)
+    await rebookExpiredService('wp-1', '573001234567', undefined, mockSendMessage)
 
     const capturedService = (ServiceRepository.create as jest.Mock).mock.calls[0][0]
     expect(capturedService.comment).toBeUndefined()
@@ -152,9 +175,64 @@ describe('rebookExpiredService (design D13, task 7.5)', () => {
     mockCountFn.mockRejectedValue(new Error('db down'))
     mockConsumeRebookTicket.mockReturnValue(buildTicket())
 
-    await rebookExpiredService('wp-1', '573001234567', undefined)
+    await rebookExpiredService('wp-1', '573001234567', undefined, mockSendMessage)
 
     const capturedService = (ServiceRepository.create as jest.Mock).mock.calls[0][0]
     expect(capturedService.client_completed_services_count).toBe(0)
+  })
+
+  // Fix F2 (invalidation side effect, proven through the real ServiceBooking.createService
+  // this path now shares): the created service still invalidates any live ticket for this
+  // line/client — exercised against the mocked RebookTicketStore, not the real one.
+  it('invalidates any live re-book ticket for this line/client as part of creating the service', async () => {
+    mockConsumeRebookTicket.mockReturnValue(buildTicket())
+
+    await rebookExpiredService('wp-1', '573001234567', undefined, mockSendMessage)
+
+    expect(mockInvalidateRebookTicket).toHaveBeenCalledWith('wp-1', '573001234567')
+  })
+
+  // Fix F3: on a session, a setService failure now reports ERROR_CREATING_SERVICE (gated
+  // on enabled) through the caller-provided sendMessage, same convention as bookService,
+  // and reverts the session to BOOKING instead of leaving it silently stuck.
+  describe('failure reporting (fix F3)', () => {
+    it('with a session, a setService failure sends ERROR_CREATING_SERVICE (enabled) and reverts to BOOKING', async () => {
+      mockConsumeRebookTicket.mockReturnValue(buildTicket())
+      const session = buildMockSession()
+      session.setService = jest.fn().mockRejectedValue(new Error('rtdb write failed'))
+
+      await rebookExpiredService('wp-1', '573001234567', session as any, mockSendMessage)
+
+      expect(mockSendMessage).toHaveBeenCalledTimes(1)
+      expect(session.setStatus).toHaveBeenCalledWith('booking')
+    })
+
+    it('with a session, a setService failure sends nothing when ERROR_CREATING_SERVICE is disabled', async () => {
+      ;(Messages.getSingleMessage as jest.Mock).mockReturnValue({
+        id: 'ERROR_CREATING_SERVICE',
+        name: 'ERROR_CREATING_SERVICE',
+        message: 'No pudimos crear tu servicio',
+        enabled: false,
+        description: '',
+        interactive: null,
+      })
+      mockConsumeRebookTicket.mockReturnValue(buildTicket())
+      const session = buildMockSession()
+      session.setService = jest.fn().mockRejectedValue(new Error('rtdb write failed'))
+
+      await rebookExpiredService('wp-1', '573001234567', session as any, mockSendMessage)
+
+      expect(mockSendMessage).not.toHaveBeenCalled()
+      expect(session.setStatus).toHaveBeenCalledWith('booking')
+    })
+
+    it('session-less, a createLinkedSession failure sends ERROR_CREATING_SERVICE (enabled)', async () => {
+      mockConsumeRebookTicket.mockReturnValue(buildTicket())
+      mockCreateLinkedSession.mockRejectedValue(new Error('session create failed'))
+
+      await rebookExpiredService('wp-1', '573001234567', undefined, mockSendMessage)
+
+      expect(mockSendMessage).toHaveBeenCalledTimes(1)
+    })
   })
 })

@@ -121,7 +121,7 @@ describe('Re-book ticket invalidation on a new booking (fix F2)', () => {
     // That new service later gets canceled by the customer (modeled here as simply
     // having no active service left — exactly resolveActiveService's view once
     // CANCEL has run); the customer then taps INSIST.
-    await rebookExpiredService('wp-client-1', '573001234567', session as any)
+    await rebookExpiredService('wp-client-1', '573001234567', session as any, sendMessage)
 
     // The stale ticket for the first, unrelated expired service must not have
     // survived the new booking, so INSIST creates nothing.
@@ -136,10 +136,15 @@ describe('Re-book ticket invalidation on a new booking (fix F2)', () => {
       phone: '+573001234567',
     })
 
-    await rebookExpiredService('wp-client-1', '573001234567', undefined)
+    const sendMessage = jest.fn().mockResolvedValue(undefined)
+    await rebookExpiredService('wp-client-1', '573001234567', undefined, sendMessage)
 
     expect(ServiceRepository.create).toHaveBeenCalledTimes(1)
     const capturedService = (ServiceRepository.create as jest.Mock).mock.calls[0][0]
-    expect(capturedService.start_loc).toBe(originalPlace)
+    expect(capturedService.start_loc).toEqual({
+      ...originalPlace,
+      city: 'popayan',
+      country: 'colombia',
+    })
   })
 })

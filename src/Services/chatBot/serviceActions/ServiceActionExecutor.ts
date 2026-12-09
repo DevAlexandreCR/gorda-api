@@ -92,7 +92,7 @@ export async function executeServiceAction(
       if (serviceId) {
         await insistService(serviceId, session, sendMessage)
       } else {
-        await rebookExpiredService(logContext.wpClientId, logContext.chatId, session)
+        await rebookExpiredService(logContext.wpClientId, logContext.chatId, session, sendMessage)
       }
       break
     case ServiceAction.KEEP:
