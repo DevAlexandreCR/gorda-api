@@ -6,13 +6,9 @@ import { MessageTypes } from '../whatsapp/constants/MessageTypes'
 import { runAgentTurn } from './agent/AgentTurn'
 import { runLocationAssistantTurn } from './assistant/LocationAssistantFlow'
 import { sendGatedMessage } from './TurnSupport'
-import {
-  cancelService,
-  handleInTripMessage,
-  insistService,
-  isCancelButton,
-  isInsistMessage,
-} from './deterministic/DeterministicHandlers'
+import { handleInTripMessage } from './deterministic/DeterministicHandlers'
+import { classifyServiceAction } from './serviceActions/ServiceActionClassifier'
+import { executeServiceAction } from './serviceActions/ServiceActionExecutor'
 
 // Design D7: while a service exists, a merged turn made only of courtesy/acknowledgment
 // words (MessageHelper.isCourtesyMessage, extended with "me avisas"/"quedo atento" style
@@ -29,27 +25,54 @@ function isSilentTurn(message: WpMessage): boolean {
  * spec chatbot-session-state "Dispatch by line mode"). Session.processMessage
  * calls this in place of the deleted ResponseContext.getResponse(status) map.
  *
- * Precedence mirrors design D5's pseudocode exactly: SUPPORT/COMPLETED is a
- * no-op regardless of line settings; an `assistant` line always runs the
- * deterministic location flow (a line is never configured with both flags,
- * but if it were, assistant wins, same order as the design table); a
- * `chatBot` line runs the agent, except the CANCEL/INSIST *button* replies in
- * REQUESTING_SERVICE, which are short-circuited deterministically without a
- * model call (free text "cancelar" still reaches the agent, which owns its
- * own cancel_service action there); a merged turn that is only courtesy or
- * only a location is silenced the same way once a service exists — in
- * REQUESTING_SERVICE, and in SERVICE_IN_PROGRESS when agentInTrip is
- * enabled (design D7, status-agnostic: "while a service exists") — without
- * reaching the agent; SERVICE_IN_PROGRESS on a chatBot line runs the agent
- * only when agentInTrip is enabled, otherwise falls back to the cancel-only
- * deterministic handler. Neither flag set is a no-op.
+ * Design D9 ("Service actions are a pre-dispatch step") runs first, ahead of
+ * even the SUPPORT/COMPLETED no-op: on any line with `chatBot` or `assistant`
+ * enabled, a merged turn that classifies as a service action (the CANCEL/
+ * INSIST/KEEP button replies, or a clear/ambiguous cancel text) is executed
+ * deterministically in every status and never reaches a flow or the agent —
+ * this is also where the CANCEL/INSIST button short-circuits that used to
+ * live inside REQUESTING_SERVICE now run. A line with neither flag enabled
+ * never classifies a message (spec "Line without a bot mode").
+ *
+ * Precedence for everything else mirrors design D5's pseudocode exactly:
+ * SUPPORT/COMPLETED is a no-op regardless of line settings; an `assistant`
+ * line always runs the deterministic location flow (a line is never
+ * configured with both flags, but if it were, assistant wins, same order as
+ * the design table); a `chatBot` line runs the agent; a merged turn that is
+ * only courtesy or only a location is silenced the same way once a service
+ * exists — in REQUESTING_SERVICE, and in SERVICE_IN_PROGRESS when
+ * agentInTrip is enabled (design D7, status-agnostic: "while a service
+ * exists") — without reaching the agent; SERVICE_IN_PROGRESS on a chatBot
+ * line runs the agent only when agentInTrip is enabled, otherwise falls back
+ * to the cancel-only deterministic handler (now mostly superseded by the D9
+ * step above, kept as a harmless fallback for cancel-shaped text the
+ * classifier does not recognize). Neither flag set is a no-op.
  */
 export async function dispatchTurn(session: Session, message: WpMessage): Promise<void> {
+  const wpClient = Store.getInstance().wpClients[session.wp_client_id]
+
+  if (wpClient?.chatBot || wpClient?.assistant) {
+    const action = classifyServiceAction(message)
+    if (action) {
+      await executeServiceAction(
+        action,
+        session.service_id,
+        session,
+        (m) => sendGatedMessage(session, m),
+        {
+          wpClientId: session.wp_client_id,
+          chatId: session.chat_id,
+          messageId: message.id,
+          hasSession: true,
+        }
+      )
+      return
+    }
+  }
+
   if (session.status === Session.STATUS_SUPPORT || session.status === Session.STATUS_COMPLETED) {
     return
   }
-
-  const wpClient = Store.getInstance().wpClients[session.wp_client_id]
 
   if (wpClient?.assistant) {
     await runLocationAssistantTurn(session, message)
@@ -73,20 +96,14 @@ export async function dispatchTurn(session: Session, message: WpMessage): Promis
   }
 
   if (session.status === Session.STATUS_REQUESTING_SERVICE) {
-    if (isCancelButton(message)) {
-      await cancelService(session.service_id, session)
-      return
-    }
-    if (isInsistMessage(message)) {
-      await insistService(session.service_id, session, (m) => sendGatedMessage(session, m))
-      return
-    }
     if (session.service_id && isSilentTurn(message)) {
       return
     }
   }
 
-  // BOOKING, or REQUESTING_SERVICE not short-circuited above (including free
-  // text "cancelar", which the agent handles via its own cancel_service action).
+  // BOOKING, or REQUESTING_SERVICE not silenced above (the CANCEL/INSIST buttons
+  // and clear/ambiguous cancel texts were already short-circuited by the D9 step
+  // above; anything cancel-shaped that reaches here is handled by the agent's
+  // own cancel_service action instead).
   await runAgentTurn(session, message)
 }

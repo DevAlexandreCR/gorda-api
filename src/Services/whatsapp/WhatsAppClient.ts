@@ -44,6 +44,10 @@ import { VehicleSnapshot } from '../chatBot/Messages'
 import { resolveDriverCurrentVehicle } from '../drivers/DriverVehicleResolver'
 import { interactiveReplyId } from './interactive/interactiveReplyId'
 import { promoteTextPick } from './interactive/promoteTextPick'
+import { WpMessage } from '../../Types/WpMessage'
+import { classifyServiceAction } from '../chatBot/serviceActions/ServiceActionClassifier'
+import { resolveActiveService } from '../chatBot/serviceActions/ActiveServiceResolver'
+import { executeServiceAction, SendMessage } from '../chatBot/serviceActions/ServiceActionExecutor'
 
 export class WhatsAppClient {
   public client: WPClientInterface
@@ -201,6 +205,16 @@ export class WhatsAppClient {
           )
         }
 
+        // Design D9/D13 (task 7.4): button replies and text from a chat with no active
+        // session are classified for a service action here, before isProcessableMsg —
+        // there is no turn pipeline for these chats, so each message stands on its own.
+        // A chat with an active session skips this (returns false below) and keeps going
+        // through the conversation-turn queue, where TurnDispatcher classifies the merged
+        // turn instead. A recognized action is executed without ever creating a session.
+        if (await this.runServiceActionStep(msg)) {
+          return
+        }
+
         // initClient() registers this listener before onReady assigns this.chatBot,
         // so a restart can deliver queued/offline messages before the chatbot exists.
         // Skip chatbot processing in that case instead of dereferencing it: the
@@ -227,6 +241,65 @@ export class WhatsAppClient {
       const error = e as Error
       console.log('onMessageReceived Error', this.wpClient.alias, error.message)
       Sentry.captureException(error)
+    }
+  }
+
+  // Design D9/D13 (task 7.4): classifies and, when recognized, executes a service action
+  // for a message from a chat with no active session (button replies and text alike —
+  // see onMessageReceived's call site). Returns false, doing nothing, when the line has
+  // neither chatBot nor assistant enabled (spec "Line without a bot mode"), when the
+  // message type cannot carry an action, when a session already exists (TurnDispatcher
+  // owns that case instead), or when the message does not classify as an action at all,
+  // so ordinary traffic falls straight through to the unchanged isProcessableMsg path.
+  private async runServiceActionStep(msg: WpMessageInterface): Promise<boolean> {
+    if (!this.wpClient.chatBot && !this.wpClient.assistant) {
+      return false
+    }
+
+    if (msg.type !== MessageTypes.INTERACTIVE && msg.type !== MessageTypes.TEXT) {
+      return false
+    }
+
+    const normalizedChatId = ChatIdHelper.normalize(msg.from)
+    if (this.chatBot?.findSessionByChatId(normalizedChatId)) {
+      return false
+    }
+
+    const action = classifyServiceAction(this.toClassifierMessage(msg))
+    if (!action) {
+      return false
+    }
+
+    const serviceId = await resolveActiveService(this.wpClient.id, normalizedChatId)
+    const sendMessage: SendMessage = async (message) => {
+      if (message.enabled) {
+        await this.sendMessage(normalizedChatId, message)
+      }
+    }
+
+    await executeServiceAction(action, serviceId, undefined, sendMessage, {
+      wpClientId: this.wpClient.id,
+      chatId: normalizedChatId,
+      messageId: this.resolveInboundMessageId(msg.id),
+      hasSession: false,
+    })
+
+    await MessageRepository.markProcessed(this.wpClient.id, msg.id)
+
+    return true
+  }
+
+  private toClassifierMessage(msg: WpMessageInterface): WpMessage {
+    return {
+      created_at: msg.timestamp,
+      id: msg.id,
+      type: msg.type,
+      msg: msg.body,
+      processed: false,
+      location: msg.location ?? null,
+      interactiveReply: msg.interactiveReply,
+      interactive: null,
+      fromMe: false,
     }
   }
 

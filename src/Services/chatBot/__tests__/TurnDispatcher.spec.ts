@@ -44,10 +44,21 @@ jest.mock('../deterministic/DeterministicHandlers', () => {
   }
 })
 
+// Design D9/D13 (task 7.4): the service-action step's CONFIRM_CANCEL branch (inside
+// ServiceActionExecutor, reached through TurnDispatcher's classify-first step) resolves
+// the catalog message through Messages.getSingleMessage. Stubbed the same way
+// DeterministicHandlers.spec.ts stubs it, so these tests assert only on the catalog id
+// requested and the `enabled` flag, not on Messages/Store's own resolution logic.
+const getSingleMessageMock = jest.fn()
+jest.mock('../Messages', () => ({
+  getSingleMessage: (...args: unknown[]) => getSingleMessageMock(...args),
+}))
+
 import { dispatchTurn } from '../TurnDispatcher'
 import { WpMessage } from '../../../Types/WpMessage'
 import { MessageTypes } from '../../whatsapp/constants/MessageTypes'
 import Session from '../../../Models/Session'
+import { MessagesEnum } from '../MessagesEnum'
 
 type WpClientFixture = { chatBot: boolean; assistant: boolean; agentInTrip: boolean }
 
@@ -63,6 +74,7 @@ function buildSession(status: string, wpClientId = 'wp-1') {
     id: 'session-1',
     status,
     wp_client_id: wpClientId,
+    chat_id: 'chat-1',
     service_id: 'svc-1',
   } as unknown as import('../../../Models/Session').default
 }
@@ -89,7 +101,7 @@ function locationMessage(): WpMessage {
   }
 }
 
-function buttonMessage(id: 'CANCEL' | 'INSIST'): WpMessage {
+function buttonMessage(id: 'CANCEL' | 'INSIST' | 'KEEP'): WpMessage {
   return {
     ...textMessage(''),
     type: MessageTypes.INTERACTIVE,
@@ -97,15 +109,26 @@ function buttonMessage(id: 'CANCEL' | 'INSIST'): WpMessage {
   }
 }
 
+// CANCEL/INSIST/KEEP buttons and cancel-shaped text are no longer part of this generic
+// per-kind matrix: design D9's service-action step now short-circuits them before any
+// flow is chosen, in every status and on every bot-enabled line — see the dedicated
+// "service actions short-circuit" describe block below, which covers that behavior
+// across statuses and line kinds directly instead of folding it into every other test.
 const messageKinds: Array<[string, () => WpMessage]> = [
   ['text', () => textMessage()],
   ['location', () => locationMessage()],
-  ['CANCEL button', () => buttonMessage('CANCEL')],
-  ['INSIST button', () => buttonMessage('INSIST')],
 ]
 
 beforeEach(() => {
   jest.clearAllMocks()
+  getSingleMessageMock.mockReturnValue({
+    id: MessagesEnum.CONFIRM_CANCEL,
+    name: MessagesEnum.CONFIRM_CANCEL,
+    description: '',
+    message: '¿Seguro que deseas cancelar?',
+    enabled: true,
+    interactive: null,
+  })
 })
 
 describe('dispatchTurn: SUPPORT/COMPLETED are always a no-op', () => {
@@ -203,18 +226,9 @@ describe('dispatchTurn: chatBot line, REQUESTING_SERVICE', () => {
     expect(cancelServiceMock).not.toHaveBeenCalled()
   })
 
-  it('free text "cancelar" still goes to the agent, not the deterministic cancel', async () => {
-    const session = buildSession('REQUESTING_SERVICE')
-    const message = textMessage('quiero cancelar por favor')
-
-    await dispatchTurn(session, message)
-
-    expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
-    expect(runAgentTurnMock).toHaveBeenCalledWith(session, message)
-    expect(cancelServiceMock).not.toHaveBeenCalled()
-    expect(insistServiceMock).not.toHaveBeenCalled()
-  })
-
+  // Design D9 supersedes the old behavior here: a clear cancel text now short-circuits
+  // the same way the CANCEL button does, before the agent is ever considered — see the
+  // "service actions short-circuit" describe block below for the full coverage.
   it('real question while waiting: goes to the agent', async () => {
     const session = buildSession('REQUESTING_SERVICE')
     const message = textMessage('¿cuánto se demora?')
@@ -346,5 +360,208 @@ describe('dispatchTurn: neither flag set (or unknown line) is a no-op', () => {
         expect(handleInTripMessageMock).not.toHaveBeenCalled()
       }
     }
+  })
+})
+
+// Design D9 ("Service actions are a pre-dispatch step") / spec chatbot-service-actions
+// ("Clear cancel requests cancel the service", "Ambiguous cancel text asks before
+// canceling") and chatbot-session-state ("Dispatch by line mode"): once a chat session
+// exists, TurnDispatcher itself classifies the merged turn before choosing any flow, in
+// every status and on every bot-enabled line. This block is the single place that
+// exercises that short-circuit end to end; the other describe blocks above only cover
+// plain text/location turns reaching their respective flows.
+describe('dispatchTurn: service actions short-circuit before any flow is chosen (design D9)', () => {
+  it.each<['BOOKING' | 'REQUESTING_SERVICE' | 'SERVICE_IN_PROGRESS']>([
+    ['BOOKING'],
+    ['REQUESTING_SERVICE'],
+    ['SERVICE_IN_PROGRESS'],
+  ])(
+    '%s, chatBot line: CANCEL button cancels deterministically, never the agent',
+    async (status) => {
+      setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: true })
+      const session = buildSession(status)
+
+      await dispatchTurn(session, buttonMessage('CANCEL'))
+
+      expect(cancelServiceMock).toHaveBeenCalledTimes(1)
+      expect(cancelServiceMock).toHaveBeenCalledWith(session.service_id, session)
+      expect(runAgentTurnMock).not.toHaveBeenCalled()
+      expect(handleInTripMessageMock).not.toHaveBeenCalled()
+      expect(insistServiceMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each<['BOOKING' | 'REQUESTING_SERVICE' | 'SERVICE_IN_PROGRESS']>([
+    ['BOOKING'],
+    ['REQUESTING_SERVICE'],
+    ['SERVICE_IN_PROGRESS'],
+  ])(
+    '%s, chatBot line: INSIST button re-queues via sendGatedMessage, never the agent',
+    async (status) => {
+      setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: true })
+      const session = buildSession(status)
+
+      await dispatchTurn(session, buttonMessage('INSIST'))
+
+      expect(insistServiceMock).toHaveBeenCalledTimes(1)
+      expect(insistServiceMock.mock.calls[0][0]).toBe(session.service_id)
+      expect(insistServiceMock.mock.calls[0][1]).toBe(session)
+      const sendFn = insistServiceMock.mock.calls[0][2] as (m: unknown) => Promise<void>
+      await sendFn({ enabled: true } as never)
+      expect(sendGatedMessageMock).toHaveBeenCalledWith(session, { enabled: true })
+      expect(runAgentTurnMock).not.toHaveBeenCalled()
+      expect(cancelServiceMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it('KEEP button: a pure no-op, nothing canceled, nothing sent, never the agent', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, buttonMessage('KEEP'))
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(insistServiceMock).not.toHaveBeenCalled()
+    expect(sendGatedMessageMock).not.toHaveBeenCalled()
+    expect(runAgentTurnMock).not.toHaveBeenCalled()
+  })
+
+  it('assistant line: CANCEL button cancels deterministically, never the location flow', async () => {
+    setWpClient('wp-1', { chatBot: false, assistant: true, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, buttonMessage('CANCEL'))
+
+    expect(cancelServiceMock).toHaveBeenCalledTimes(1)
+    expect(cancelServiceMock).toHaveBeenCalledWith(session.service_id, session)
+    expect(runLocationAssistantTurnMock).not.toHaveBeenCalled()
+  })
+
+  // Spec "Driver already assigned": a clear cancel text cancels the service "both while
+  // a driver is being searched and after one is assigned" — REQUESTING_SERVICE and
+  // SERVICE_IN_PROGRESS alike.
+  it.each<['REQUESTING_SERVICE' | 'SERVICE_IN_PROGRESS']>([
+    ['REQUESTING_SERVICE'],
+    ['SERVICE_IN_PROGRESS'],
+  ])('%s: a clear cancel text cancels deterministically, never the agent', async (status) => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: true })
+    const session = buildSession(status)
+
+    await dispatchTurn(session, textMessage('Cancélame el servicio'))
+
+    expect(cancelServiceMock).toHaveBeenCalledTimes(1)
+    expect(cancelServiceMock).toHaveBeenCalledWith(session.service_id, session)
+    expect(runAgentTurnMock).not.toHaveBeenCalled()
+  })
+
+  // Supersedes the pre-D9 behavior (free text "cancelar" used to reach the agent's own
+  // cancel_service action): a clear cancel text now short-circuits the same way the
+  // CANCEL button does.
+  it('clear cancel text ("quiero cancelar por favor") cancels deterministically instead of reaching the agent', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, textMessage('quiero cancelar por favor'))
+
+    expect(cancelServiceMock).toHaveBeenCalledTimes(1)
+    expect(cancelServiceMock).toHaveBeenCalledWith(session.service_id, session)
+    expect(runAgentTurnMock).not.toHaveBeenCalled()
+  })
+
+  it('ambiguous cancel text (question): sends CONFIRM_CANCEL and does not cancel', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, textMessage('¿Se puede cancelar todavía?'))
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(runAgentTurnMock).not.toHaveBeenCalled()
+    expect(sendGatedMessageMock).toHaveBeenCalledWith(
+      session,
+      expect.objectContaining({ id: MessagesEnum.CONFIRM_CANCEL })
+    )
+  })
+
+  it('ambiguous cancel text (negation): sends CONFIRM_CANCEL and does not cancel', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, textMessage('no cancele por favor'))
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(sendGatedMessageMock).toHaveBeenCalledWith(
+      session,
+      expect.objectContaining({ id: MessagesEnum.CONFIRM_CANCEL })
+    )
+  })
+
+  // Spec scenario "Split message in an active session": the conversation-turn queue
+  // already merges "no" and "cancela" (sent as two messages within the debounce window)
+  // into one text before TurnDispatcher ever sees it (design D4/D9) — this is exactly
+  // that merged turn.
+  it('Split message in an active session: a merged "no cancela" turn is ambiguous, not a clear cancel', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, textMessage('no cancela'))
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(sendGatedMessageMock).toHaveBeenCalledWith(
+      session,
+      expect.objectContaining({ id: MessagesEnum.CONFIRM_CANCEL })
+    )
+  })
+
+  it('customer confirms: tapping the confirmation prompt CANCEL button cancels', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, buttonMessage('CANCEL'))
+
+    expect(cancelServiceMock).toHaveBeenCalledWith(session.service_id, session)
+  })
+
+  it('CONFIRM_CANCEL disabled: nothing is sent and the service stays active', async () => {
+    getSingleMessageMock.mockReturnValue({
+      id: MessagesEnum.CONFIRM_CANCEL,
+      name: MessagesEnum.CONFIRM_CANCEL,
+      description: '',
+      message: '',
+      enabled: false,
+      interactive: null,
+    })
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, textMessage('¿se puede cancelar?'))
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(sendGatedMessageMock).not.toHaveBeenCalled()
+  })
+
+  // Design D9 is explicit: service actions run "in every status", ahead of even the
+  // SUPPORT/COMPLETED no-op.
+  it.each<[string, string]>([
+    ['SUPPORT', Session.STATUS_SUPPORT],
+    ['COMPLETED', Session.STATUS_COMPLETED],
+  ])('%s status: a clear cancel text still cancels deterministically', async (_label, status) => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession(status)
+
+    await dispatchTurn(session, textMessage('cancelar'))
+
+    expect(cancelServiceMock).toHaveBeenCalledWith(session.service_id, session)
+  })
+
+  // Spec "Line without a bot mode": with neither flag enabled, no message is even
+  // classified, so cancel-shaped text has no effect at this layer.
+  it('a line with neither chatBot nor assistant enabled: no service action runs', async () => {
+    setWpClient('wp-1', { chatBot: false, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, textMessage('cancelar'))
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(sendGatedMessageMock).not.toHaveBeenCalled()
   })
 })
