@@ -227,7 +227,7 @@ async function buildClientFacts(chatId: string): Promise<AgentContextClient | nu
 
 function colorName(color: { name: string; hex?: string } | null | undefined): string | null {
   if (!color?.name) return null
-  return Locale.getInstance().__('colors.' + color.name)
+  return Locale.getInstance().translateColor(color.name)
 }
 
 /**

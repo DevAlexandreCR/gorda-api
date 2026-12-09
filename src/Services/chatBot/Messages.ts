@@ -44,7 +44,7 @@ export const completedService = (): ChatBotMessage => {
 export const serviceAssigned = (vehicle: VehicleSnapshot): ChatBotMessage => {
   const placeholdersMap = getPlaceholders()
   placeholdersMap.set(Placeholders.PLATE, MessageHelper.truncatePlate(vehicle.plate))
-  placeholdersMap.set(Placeholders.COLOR, locale.__('colors.' + (vehicle.color?.name ?? '')))
+  placeholdersMap.set(Placeholders.COLOR, locale.translateColor(vehicle.color?.name))
   const store = getStore()
   const message = store.findMessageById(MessagesEnum.SERVICE_ASSIGNED)
   return replacePlaceholders(message, placeholdersMap)
