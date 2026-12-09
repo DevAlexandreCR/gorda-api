@@ -16,12 +16,6 @@
     "brown": "Café",
     "maroon": "Marrón",
     "beige": "Beige",
-    "silver": "Platead"
-  },
-  "common": {
-    "colors": {
-      "gold": "common.colors.gold"
-    }
-  },
-  "colors.": "colors."
+    "silver": "Plateado"
+  }
 }

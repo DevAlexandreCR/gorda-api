@@ -2,6 +2,11 @@ jest.mock('../../../Helpers/Locale', () => ({
   Locale: {
     getInstance: jest.fn().mockReturnValue({
       __: (key: string) => key,
+      translateColor: (name: string | null | undefined) => {
+        const trimmed = (name ?? '').trim()
+        if (!trimmed) return ''
+        return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase()
+      },
     }),
   },
 }))
@@ -34,6 +39,7 @@ describe('Messages.serviceAssigned — frozen vehicle snapshot', () => {
 
     expect(msg.message).toContain('123')
     expect(msg.message).not.toContain('XYZ')
+    expect(msg.message).toContain('Rojo')
   })
 
   it('produces different message when given the swapped vehicle plate', () => {

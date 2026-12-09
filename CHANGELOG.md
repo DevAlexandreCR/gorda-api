@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The API no longer rewrites its locale files at runtime (`Locale`'s `i18n.configure` now sets `updateFiles: false`), which previously left `build/src/locales/es.json` owned by `root` (the PM2 process) and broke the next deploy's TypeScript build (`TS5033 … EACCES`). A vehicle color with no catalog translation now shows the stored color name (`Locale.translateColor`) instead of the literal `colors.<name>` placeholder in `SERVICE_ASSIGNED` and the agent context. `scripts/deploy/deploy.sh` now removes build files it does not own before compiling, so a leftover root-owned file from before this fix no longer blocks the deploy that ships it.
+
 ### Added
 
 - Authenticate Admin requests with Firebase ID tokens and resolve staff permissions server-side. Keep Meta Embedded Signup credentials on the API and restrict account management.

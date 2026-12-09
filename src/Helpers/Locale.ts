@@ -13,6 +13,8 @@ export class Locale {
       defaultLocale: 'es',
       objectNotation: true,
       register: global,
+      updateFiles: false,
+      syncFiles: false,
     })
   }
 
@@ -25,5 +27,22 @@ export class Locale {
 
   public __(key: string): string {
     return this.i18n.__(key)
+  }
+
+  /**
+   * A miss still caches the key in i18n's in-memory catalog (harmless —
+   * `updateFiles: false` means nothing is ever written to disk), so this
+   * falls back to the stored vehicle color name instead of surfacing the
+   * raw `colors.<name>` lookup key to the customer.
+   */
+  public translateColor(name: string | null | undefined): string {
+    const trimmed = (name ?? '').trim()
+    if (!trimmed) return ''
+
+    const key = 'colors.' + trimmed.toLowerCase()
+    const translated = this.i18n.__(key)
+    if (translated !== key) return translated
+
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase()
   }
 }
