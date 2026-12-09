@@ -125,27 +125,64 @@ export async function askForCancelWhileFindDriver(sendMessage: SendMessage): Pro
   await sendMessage(Messages.getSingleMessage(MessagesEnum.ASK_FOR_CANCEL_WHILE_FIND_DRIVER))
 }
 
+// Design D10 / spec "Optional note after creation": a question mark (either
+// script) anywhere in the text marks it as a question, same signal
+// `ServiceActionClassifier.isAmbiguousCancelText` uses.
+const QUESTION_PATTERN = /[?¿]/
+
+// The design's own examples ("no", "ninguna") for a declining answer to the
+// optional-requirement prompt — a literal, normalized match, deliberately not
+// fuzzy: this flow has no model to interpret a less literal decline.
+const DECLINING_ANSWERS = new Set(['no', 'ninguna'].map((term) => MessageHelper.normalize(term)))
+
+function isDecliningAnswer(text: string): boolean {
+  return DECLINING_ANSWERS.has(MessageHelper.normalize(text))
+}
+
+// A text or requirement-button reply is worth keeping as a service note
+// (design D6/D10) unless it is a question or pure courtesy chatter — the
+// declining-answer case is handled on its own branch below, since it also
+// suppresses the reply.
+function isNoteWorthy(text: string): boolean {
+  return !QUESTION_PATTERN.test(text) && !MessageHelper.isCourtesyMessage(text)
+}
+
 /**
  * Full `REQUESTING_SERVICE` deterministic turn for `assistant` lines (ported
- * from the deleted `RequestingService` strategy, design D5/D6): the
- * "cancelar" keyword or the `CANCEL` button cancels; the `INSIST` button
- * re-queues; anything else gets the ask-for-cancel-while-searching message.
- * `chatBot` lines never call this: the dispatcher (task 3.1) short-circuits
- * only the `CANCEL`/`INSIST` button replies there via `cancelService`/
- * `insistService` directly and lets the agent handle every other message.
+ * from the deleted `RequestingService` strategy, design D5/D6, reworked for
+ * design D10/task 8.2). Cancel and insist no longer need handling here: the
+ * dispatcher's service-action step (design D9, task 7.4) already runs ahead
+ * of this flow and short-circuits every CANCEL/INSIST/CONFIRM_CANCEL turn —
+ * a session reaches `REQUESTING_SERVICE` only after its service exists
+ * (`ServiceBooking.bookService`), so that pre-dispatch step always has a
+ * bound service id to act on and this function never sees one of those
+ * actions. What is left: a second pin is ignored (design D10 — nothing to
+ * rebook mid-search); a declining answer ("no", "ninguna") to the optional
+ * requirement prompt ends the exchange silently; any other non-question,
+ * non-courtesy text or requirement-button reply is appended to the service
+ * comment (design D6's bounds apply, silently dropped past them); and the
+ * ask-for-cancel-while-searching message is sent when enabled, same as
+ * before. `chatBot` lines never call this: the agent handles `REQUESTING_SERVICE`
+ * free text itself.
  */
 export async function handleRequestingServiceMessage(
   session: Session,
   message: WpMessage,
   sendMessage: SendMessage
 ): Promise<void> {
-  if (isCancelMessage(message)) {
-    await cancelService(session.service_id, session)
-  } else if (isInsistMessage(message)) {
-    await insistService(session.service_id, session, sendMessage)
-  } else {
-    await askForCancelWhileFindDriver(sendMessage)
+  if (message.type === MessageTypes.LOCATION) {
+    return
   }
+
+  if (isDecliningAnswer(message.msg)) {
+    return
+  }
+
+  if (isNoteWorthy(message.msg) && session.service_id) {
+    await ServiceRepository.appendComment(session.service_id, message.msg.trim())
+  }
+
+  await askForCancelWhileFindDriver(sendMessage)
 }
 
 /**

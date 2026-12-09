@@ -21,6 +21,7 @@ jest.mock('../../../../Models/Service', () => ({
 
 jest.mock('../../../../Repositories/ServiceRepository', () => ({
   findServiceById: jest.fn(),
+  appendComment: jest.fn(),
 }))
 
 jest.mock('../../../firebase/Database', () => ({
@@ -51,6 +52,7 @@ jest.mock('../../Messages', () => ({
 }))
 
 import ServiceRepository from '../../../../Repositories/ServiceRepository'
+import * as Messages from '../../Messages'
 import Database from '../../../firebase/Database'
 import { WpMessage } from '../../../../Types/WpMessage'
 import { MessageTypes } from '../../../whatsapp/constants/MessageTypes'
@@ -128,6 +130,7 @@ describe('DeterministicHandlers', () => {
       id: 'svc-1',
       status: 'pending',
     })
+    ;(ServiceRepository.appendComment as jest.Mock).mockResolvedValue(true)
     ;(Database.dbServices as jest.Mock).mockReturnValue({
       child: jest.fn().mockReturnValue({ update: jest.fn().mockResolvedValue(undefined) }),
     })
@@ -249,51 +252,173 @@ describe('DeterministicHandlers', () => {
     })
   })
 
+  // Design D10/task 8.2: cancel and insist (keyword, buttons) are classified and
+  // executed by the dispatcher's service-action pre-dispatch step (design D9, task
+  // 7.4) before this function ever runs — a REQUESTING_SERVICE session always has a
+  // bound service (ServiceBooking.bookService sets it before this status is reached),
+  // so that step always has something to act on. handleRequestingServiceMessage no
+  // longer recognizes cancel/insist itself; see TurnDispatcher.spec.ts for the
+  // assistant-line "Cancel while searching"/"Conjugated cancel" coverage.
   describe('handleRequestingServiceMessage (assistant line only)', () => {
-    it('cancels on the "cancelar" keyword', async () => {
-      const session = buildSession('svc-1')
+    describe('Optional note after creation', () => {
+      it('appends a requirement-button reply to the service comment (spec: "Requirement button")', async () => {
+        const session = buildSession('svc-1')
 
-      await handleRequestingServiceMessage(session as any, textMessage('cancelar'), mockSendMessage)
+        await handleRequestingServiceMessage(
+          session as any,
+          buttonMessage('Mascota'),
+          mockSendMessage
+        )
 
-      expect(cancelMock).toHaveBeenCalledTimes(1)
-      expect(session.setStatus).toHaveBeenCalledWith('completed')
-      expect(mockSendMessage).not.toHaveBeenCalled()
+        expect(ServiceRepository.appendComment).toHaveBeenCalledWith('svc-1', 'Mascota')
+      })
+
+      it('appends free reference text to the service comment (spec: "Reference text")', async () => {
+        const session = buildSession('svc-1')
+
+        await handleRequestingServiceMessage(
+          session as any,
+          textMessage('casa esquinera'),
+          mockSendMessage
+        )
+
+        expect(ServiceRepository.appendComment).toHaveBeenCalledWith('svc-1', 'casa esquinera')
+        expect(mockSendMessage).toHaveBeenCalledTimes(1)
+        expect(mockSendMessage.mock.calls[0][0].id).toBe(
+          MessagesEnum.ASK_FOR_CANCEL_WHILE_FIND_DRIVER
+        )
+      })
+
+      it('leaves the comment unchanged and sends no reply for a declining answer (spec: "Declining answer")', async () => {
+        const session = buildSession('svc-1')
+
+        await handleRequestingServiceMessage(session as any, textMessage('NO'), mockSendMessage)
+
+        expect(ServiceRepository.appendComment).not.toHaveBeenCalled()
+        expect(mockSendMessage).not.toHaveBeenCalled()
+      })
+
+      it('also recognizes "ninguna" as a declining answer', async () => {
+        const session = buildSession('svc-1')
+
+        await handleRequestingServiceMessage(
+          session as any,
+          textMessage('ninguna'),
+          mockSendMessage
+        )
+
+        expect(ServiceRepository.appendComment).not.toHaveBeenCalled()
+        expect(mockSendMessage).not.toHaveBeenCalled()
+      })
+
+      it('does not treat a question as a note, but still sends the waiting prompt', async () => {
+        const session = buildSession('svc-1')
+
+        await handleRequestingServiceMessage(
+          session as any,
+          textMessage('¿cuánto se demora?'),
+          mockSendMessage
+        )
+
+        expect(ServiceRepository.appendComment).not.toHaveBeenCalled()
+        expect(mockSendMessage).toHaveBeenCalledTimes(1)
+      })
+
+      it('does not treat courtesy chatter as a note, but still sends the waiting prompt', async () => {
+        const session = buildSession('svc-1')
+
+        await handleRequestingServiceMessage(
+          session as any,
+          textMessage('gracias'),
+          mockSendMessage
+        )
+
+        expect(ServiceRepository.appendComment).not.toHaveBeenCalled()
+        expect(mockSendMessage).toHaveBeenCalledTimes(1)
+      })
+
+      // Design D10: "A second pin while a service is active is ignored."
+      it('ignores a second pin entirely: no note, no reply', async () => {
+        const session = buildSession('svc-1')
+        const location: WpMessage = {
+          created_at: 0,
+          id: 'msg-2',
+          type: MessageTypes.LOCATION,
+          msg: '',
+          processed: false,
+          location: { name: '', lat: 2.44, lng: -76.6 },
+          interactiveReply: null,
+          interactive: null,
+          fromMe: false,
+        }
+
+        await handleRequestingServiceMessage(session as any, location, mockSendMessage)
+
+        expect(ServiceRepository.appendComment).not.toHaveBeenCalled()
+        expect(mockSendMessage).not.toHaveBeenCalled()
+      })
+
+      it('does not append a note when the session has no bound service', async () => {
+        const session = buildSession(null)
+
+        await handleRequestingServiceMessage(
+          session as any,
+          textMessage('casa esquinera'),
+          mockSendMessage
+        )
+
+        expect(ServiceRepository.appendComment).not.toHaveBeenCalled()
+        expect(mockSendMessage).toHaveBeenCalledTimes(1)
+      })
     })
 
-    it('cancels on the CANCEL button', async () => {
-      const session = buildSession('svc-1')
+    describe('Post-creation handling', () => {
+      it('sends ASK_FOR_CANCEL_WHILE_FIND_DRIVER for any other text', async () => {
+        const session = buildSession('svc-1')
 
-      await handleRequestingServiceMessage(session as any, buttonMessage('CANCEL'), mockSendMessage)
+        await handleRequestingServiceMessage(
+          session as any,
+          textMessage('¿ya viene el conductor?'),
+          mockSendMessage
+        )
 
-      expect(cancelMock).toHaveBeenCalledTimes(1)
-      expect(session.setStatus).toHaveBeenCalledWith('completed')
-    })
+        expect(cancelMock).not.toHaveBeenCalled()
+        expect(mockSendMessage).toHaveBeenCalledTimes(1)
+        expect(mockSendMessage.mock.calls[0][0].id).toBe(
+          MessagesEnum.ASK_FOR_CANCEL_WHILE_FIND_DRIVER
+        )
+      })
 
-    it('restarts and sends INSISTING on the INSIST button', async () => {
-      const session = buildSession('svc-1')
+      // Design D10/spec "Other text with the message disabled": this function passes
+      // the catalog message through unconditionally, same as the rest of this file
+      // (see askForCancelWhileFindDriver above) — the `enabled` gate that actually
+      // swallows the send lives in TurnSupport.sendGatedMessage (and is tested there),
+      // not here.
+      it('still requests the catalog message when it is disabled, leaving the enabled gate to the caller', async () => {
+        ;(Messages.getSingleMessage as jest.Mock).mockImplementationOnce((id: string) => ({
+          id,
+          name: id,
+          description: '',
+          message: id,
+          enabled: false,
+          interactive: null,
+        }))
+        const session = buildSession('svc-1')
 
-      await handleRequestingServiceMessage(session as any, buttonMessage('INSIST'), mockSendMessage)
+        await handleRequestingServiceMessage(
+          session as any,
+          textMessage('¿ya viene?'),
+          mockSendMessage
+        )
 
-      expect(mockCancelTimeout).toHaveBeenCalledWith('svc-1', session.chat_id)
-      expect(mockSendMessage).toHaveBeenCalledTimes(1)
-      expect(mockSendMessage.mock.calls[0][0].id).toBe(MessagesEnum.INSISTING)
-      expect(session.setStatus).not.toHaveBeenCalled()
-    })
-
-    it('sends ASK_FOR_CANCEL_WHILE_FIND_DRIVER for any other text', async () => {
-      const session = buildSession('svc-1')
-
-      await handleRequestingServiceMessage(
-        session as any,
-        textMessage('¿ya viene el conductor?'),
-        mockSendMessage
-      )
-
-      expect(cancelMock).not.toHaveBeenCalled()
-      expect(mockSendMessage).toHaveBeenCalledTimes(1)
-      expect(mockSendMessage.mock.calls[0][0].id).toBe(
-        MessagesEnum.ASK_FOR_CANCEL_WHILE_FIND_DRIVER
-      )
+        expect(mockSendMessage).toHaveBeenCalledTimes(1)
+        expect(mockSendMessage.mock.calls[0][0]).toEqual(
+          expect.objectContaining({
+            id: MessagesEnum.ASK_FOR_CANCEL_WHILE_FIND_DRIVER,
+            enabled: false,
+          })
+        )
+      })
     })
   })
 

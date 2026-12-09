@@ -517,6 +517,33 @@ describe('dispatchTurn: service actions short-circuit before any flow is chosen 
     expect(runLocationAssistantTurnMock).not.toHaveBeenCalled()
   })
 
+  // Spec chatbot-assistant-location-flow "Post-creation handling": "After creation, an
+  // `assistant` line SHALL handle cancel and insist through `chatbot-service-actions`."
+  // classifyServiceAction/executeServiceAction are line-agnostic, so this is the same
+  // D9 short-circuit as the chatBot-line text-cancel tests above, exercised here on an
+  // `assistant` line to cover the spec's own scenarios directly (task 8.2).
+  it('assistant line, text ("cancelar"): cancels deterministically, never the location flow (spec: "Cancel while searching")', async () => {
+    setWpClient('wp-1', { chatBot: false, assistant: true, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, textMessage('cancelar'))
+
+    expect(cancelServiceMock).toHaveBeenCalledTimes(1)
+    expect(cancelServiceMock).toHaveBeenCalledWith(session.service_id, session)
+    expect(runLocationAssistantTurnMock).not.toHaveBeenCalled()
+  })
+
+  it('assistant line, conjugated text ("cancele por favor"): cancels deterministically (spec: "Conjugated cancel")', async () => {
+    setWpClient('wp-1', { chatBot: false, assistant: true, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE')
+
+    await dispatchTurn(session, textMessage('cancele por favor'))
+
+    expect(cancelServiceMock).toHaveBeenCalledTimes(1)
+    expect(cancelServiceMock).toHaveBeenCalledWith(session.service_id, session)
+    expect(runLocationAssistantTurnMock).not.toHaveBeenCalled()
+  })
+
   // Spec "Driver already assigned": a clear cancel text cancels the service "both while
   // a driver is being searched and after one is assigned" — REQUESTING_SERVICE and
   // SERVICE_IN_PROGRESS alike.
