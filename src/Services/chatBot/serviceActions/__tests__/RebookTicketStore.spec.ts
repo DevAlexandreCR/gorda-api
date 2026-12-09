@@ -1,4 +1,4 @@
-import { recordRebookTicket, consumeRebookTicket } from '../RebookTicketStore'
+import { recordRebookTicket, consumeRebookTicket, invalidateRebookTicket } from '../RebookTicketStore'
 import { PlaceInterface } from '../../../../Interfaces/PlaceInterface'
 
 const place: PlaceInterface = {
@@ -84,5 +84,33 @@ describe('RebookTicketStore (design D13, task 7.5)', () => {
     const result = consumeRebookTicket('wp-1', 'client-1')
 
     expect(result).toEqual(newerTicket)
+  })
+
+  // Fix F2: a new service for this line/client (any booking path, or an
+  // operator/admin-created one observed through WhatsAppClient.onNewService)
+  // must drop a still-live ticket, so an unrelated later expiry can never
+  // re-create a service that is no longer the customer's last one on the line.
+  describe('invalidateRebookTicket (fix F2)', () => {
+    it('drops a live ticket so a later consume finds nothing', () => {
+      recordRebookTicket('wp-1', 'client-1', buildTicket())
+
+      invalidateRebookTicket('wp-1', 'client-1')
+
+      expect(consumeRebookTicket('wp-1', 'client-1')).toBeNull()
+    })
+
+    it('is a no-op when there is no ticket for this line/client', () => {
+      expect(() => invalidateRebookTicket('wp-1', 'no-ticket-client')).not.toThrow()
+    })
+
+    it('only invalidates the given line/client, leaving others untouched', () => {
+      recordRebookTicket('wp-1', 'client-1', buildTicket())
+      recordRebookTicket('wp-1', 'client-2', buildTicket())
+
+      invalidateRebookTicket('wp-1', 'client-1')
+
+      expect(consumeRebookTicket('wp-1', 'client-1')).toBeNull()
+      expect(consumeRebookTicket('wp-1', 'client-2')).not.toBeNull()
+    })
   })
 })

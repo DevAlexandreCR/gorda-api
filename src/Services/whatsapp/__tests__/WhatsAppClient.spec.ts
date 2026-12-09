@@ -172,6 +172,7 @@ import Session from '../../../Models/Session'
 import ChatSessionRecord from '../../../Models/ChatSessionRecord'
 import WhatsappMessageRecord from '../../../Models/WhatsappMessageRecord'
 import MessageRepository from '../../../Repositories/MessageRepository'
+import { recordRebookTicket, consumeRebookTicket } from '../../chatBot/serviceActions/RebookTicketStore'
 import WpNotificationRepository from '../../../Repositories/WpNotificationRepository'
 import ServiceRepository from '../../../Repositories/ServiceRepository'
 import SessionRepository from '../../../Repositories/SessionRepository'
@@ -796,6 +797,47 @@ describe('WhatsAppClient.serviceChanged — sessionless CANCELED announcement (d
 
     expect(client.sendMessage).toHaveBeenCalledTimes(1)
     expect(session.setStatus).toHaveBeenCalledWith(Session.STATUS_COMPLETED)
+  })
+})
+
+// Fix F2: this is the one WhatsAppClient service event that observes a new
+// service regardless of who created it (bot or operator/admin), so it is where
+// an operator/admin-created service invalidates a live re-book ticket for this
+// line/client — the booking-path invalidation in ServiceBooking.bookService
+// never runs for a service created outside the chatbot.
+describe('WhatsAppClient.onNewService invalidates a live re-book ticket (fix F2)', () => {
+  function buildNewServiceSnapshot(overrides: Record<string, unknown> = {}): DataSnapshot {
+    return {
+      key: 'svc-new-1',
+      val: () => ({
+        client_id: '573005554444',
+        wp_client_id: 'wp-client-1',
+        driver_id: null,
+        ...overrides,
+      }),
+    } as unknown as DataSnapshot
+  }
+
+  it('drops a live ticket for this line/client before announcing the new service', async () => {
+    recordRebookTicket('wp-client-1', '573005554444', {
+      place: { id: 'p', name: 'Centro', lat: 0, lng: 0, location: null, cityId: 'popayan' },
+      comment: null,
+      name: 'Test User',
+      phone: '+573005554444',
+    })
+    const { whatsAppClient } = buildClient({ chatBot: true, assistant: false })
+
+    await whatsAppClient.onNewService(buildNewServiceSnapshot())
+
+    expect(consumeRebookTicket('wp-client-1', '573005554444')).toBeNull()
+  })
+
+  it('is a no-op when there is no ticket for this line/client', async () => {
+    const { whatsAppClient } = buildClient({ chatBot: true, assistant: false })
+
+    await expect(
+      whatsAppClient.onNewService(buildNewServiceSnapshot({ client_id: '573000000000' }))
+    ).resolves.not.toThrow()
   })
 })
 

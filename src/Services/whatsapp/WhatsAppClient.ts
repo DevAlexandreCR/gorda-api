@@ -48,6 +48,7 @@ import { WpMessage } from '../../Types/WpMessage'
 import { classifyServiceAction } from '../chatBot/serviceActions/ServiceActionClassifier'
 import { resolveActiveService } from '../chatBot/serviceActions/ActiveServiceResolver'
 import { executeServiceAction, SendMessage } from '../chatBot/serviceActions/ServiceActionExecutor'
+import { invalidateRebookTicket } from '../chatBot/serviceActions/RebookTicketStore'
 
 export class WhatsAppClient {
   public client: WPClientInterface
@@ -612,6 +613,15 @@ export class WhatsAppClient {
   }
 
   onNewService = async (snapshot: DataSnapshot): Promise<void> => {
+    // Fix F2: this notification fires for every new service on this line,
+    // bot-booked or operator/admin-created alike (the one WhatsAppClient service
+    // event that observes the latter) — so it drops any live re-book ticket
+    // (design D13) before the booking-path invalidation in ServiceBooking.bookService
+    // could otherwise be bypassed by a service created outside that function.
+    // Done synchronously, ahead of the 2s send delay below, to close the window.
+    const earlyNotification: WpNotificationType = snapshot.val()
+    invalidateRebookTicket(earlyNotification.wp_client_id, earlyNotification.client_id)
+
     setTimeout(async () => {
       const notification: WpNotificationType = snapshot.val()
       this.cancelTimeout(snapshot.key!!, notification.client_id)

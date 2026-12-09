@@ -10,6 +10,7 @@ import { MessagesEnum } from './MessagesEnum'
 import { PlaceInterface } from '../../Interfaces/PlaceInterface'
 import { ClientInterface } from '../../Interfaces/ClientInterface'
 import { ChatBotMessage } from '../../Types/ChatBotMessage'
+import { invalidateRebookTicket } from './serviceActions/RebookTicketStore'
 
 export interface BookServiceParams {
   place: PlaceInterface
@@ -63,6 +64,9 @@ export async function bookService(session: Session, params: BookServiceParams): 
   await session.assertTurnStillValid()
 
   const dbService = await ServiceRepository.create(service)
+  // Fix F2: a new service for this line/client supersedes any live re-book
+  // ticket left by a prior expiry (design D13) — see RebookTicketStore.invalidateRebookTicket.
+  invalidateRebookTicket(session.wp_client_id, canonicalClientId)
   session.service_id = dbService.id
   if (session.service_id) {
     await session

@@ -59,3 +59,20 @@ export function consumeRebookTicket(wpClientId: string, clientId: string): Reboo
   const { expiresAt: _expiresAt, ...rest } = ticket
   return rest
 }
+
+/**
+ * Drops a still-live ticket for this line/client, with no effect when there is
+ * none (fix for finding F2). A ticket only ever stands for the expired service
+ * that was this client's *last* service on the line — the spec's "Customer had
+ * canceled" scenario forbids re-creating anything else. Once any new service is
+ * created for this line/client, that invariant is gone even if the new service
+ * later gets canceled, so every service-creation path calls this: the shared
+ * booking core (`ServiceBooking.bookService`, covering agent auto-booking, pin
+ * booking and the assistant flow) and `WhatsAppClient.onNewService` (covering an
+ * operator/admin-created service, observed through the same RTDB notification
+ * that announces `SERVICE_CREATED`). `rebookExpiredService` itself needs no
+ * call here — consuming the ticket already deletes it.
+ */
+export function invalidateRebookTicket(wpClientId: string, clientId: string): void {
+  tickets.delete(ticketKey(wpClientId, clientId))
+}

@@ -48,6 +48,7 @@ import { PlaceInterface } from '../../../Interfaces/PlaceInterface'
 import { ClientInterface } from '../../../Interfaces/ClientInterface'
 import * as Sentry from '@sentry/node'
 import { DiscardedTurnError } from '../turns/DiscardedTurnError'
+import { recordRebookTicket, consumeRebookTicket } from '../serviceActions/RebookTicketStore'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const MockedContainer = require('../../../Container/Container').default
@@ -213,5 +214,40 @@ describe('ServiceBooking.bookService', () => {
 
     expect(ServiceRepository.create).not.toHaveBeenCalled()
     expect(mockSession.setService).not.toHaveBeenCalled()
+  })
+
+  // Fix F2: a new service created through this shared booking core must drop any
+  // live re-book ticket for the same line/client (design D13), so an unrelated
+  // later expiry can never re-create a service that is no longer the customer's
+  // last one on the line (spec "Customer had canceled").
+  it('invalidates a live re-book ticket for this line/client when it creates a service', async () => {
+    const mockSession = buildMockSession('573001234567@c.us')
+    recordRebookTicket('wp-client-1', '573001234567', {
+      place: mockPlace,
+      comment: null,
+      name: 'Test User',
+      phone: '+573001234567',
+    })
+
+    const createdService = {
+      id: 'svc-4',
+      client_id: '573001234567',
+      wp_client_id: 'wp-client-1',
+      phone: '+573001234567',
+      name: 'Test User',
+      start_loc: mockPlace,
+      status: 'pending',
+    }
+    ;(ServiceRepository.create as jest.Mock).mockResolvedValue(createdService)
+    mockCountFn.mockResolvedValue(0)
+    MockedContainer.getServiceHistoryRepository.mockReturnValue({ count: mockCountFn })
+
+    await bookService(mockSession as any, {
+      place: mockPlace,
+      client: mockClient,
+      sendMessage: mockSendMessage,
+    })
+
+    expect(consumeRebookTicket('wp-client-1', '573001234567')).toBeNull()
   })
 })
