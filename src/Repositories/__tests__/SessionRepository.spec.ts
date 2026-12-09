@@ -207,7 +207,7 @@ describe('SessionRepository session state round trip', () => {
     jest.clearAllMocks()
   })
 
-  it('reads pending_candidates and pending_pin back out of the state JSONB column', async () => {
+  it('reads pending_candidates back out of the state JSONB column', async () => {
     ;(ChatSessionRecord.findByPk as jest.Mock).mockResolvedValue({
       id: 'session-A',
       status: 'BOOKING',
@@ -219,8 +219,6 @@ describe('SessionRepository session state round trip', () => {
       state: {
         comment: null,
         pending_candidates: [{ id: 'place-1', name: 'Parque Caldas' }],
-        pending_pin: { lat: 2.44, lng: -76.61 },
-        awaiting: null,
       },
       service_id: null,
       assigned_at: 0,
@@ -231,7 +229,37 @@ describe('SessionRepository session state round trip', () => {
     const session = await SessionRepository.findSessionById('session-A')
 
     expect(session?.state.pending_candidates).toEqual([{ id: 'place-1', name: 'Parque Caldas' }])
-    expect(session?.state.pending_pin).toEqual({ lat: 2.44, lng: -76.61 })
+  })
+
+  // chatbot-session-state spec, "Session persisted with a pending pin" (design D4/D10,
+  // task 8.1): a state document saved before this change may still carry the now-removed
+  // `pending_pin`/`awaiting` fields (e.g. an old `LocationAssistantFlow` wait step). Loading
+  // it must not error, and the extra keys are simply ignored.
+  it('loads a legacy state document that still carries a pending pin without error', async () => {
+    ;(ChatSessionRecord.findByPk as jest.Mock).mockResolvedValue({
+      id: 'session-A',
+      status: 'BOOKING',
+      wpClientId: 'wp-1',
+      chatId: 'chat-1',
+      place: null,
+      placeOptions: [],
+      notifications: {},
+      state: {
+        comment: null,
+        pending_candidates: [],
+        pending_pin: { lat: 2.44, lng: -76.61 },
+        awaiting: 'reference',
+      },
+      service_id: null,
+      assigned_at: 0,
+      created_at: 100,
+      updated_at: null,
+    })
+
+    const session = await SessionRepository.findSessionById('session-A')
+
+    expect(session?.state.comment).toBeNull()
+    expect(session?.state.pending_candidates).toEqual([])
   })
 
   it('defaults state to the empty document when the column is null (pre-existing row)', async () => {
@@ -255,12 +283,10 @@ describe('SessionRepository session state round trip', () => {
     expect(session?.state).toEqual({
       comment: null,
       pending_candidates: [],
-      pending_pin: null,
-      awaiting: null,
     })
   })
 
-  it('updateState persists the full state document and the round trip preserves pending_candidates and pending_pin', async () => {
+  it('updateState persists the full state document and the round trip preserves pending_candidates', async () => {
     const record: Record<string, unknown> = {
       id: 'session-A',
       status: 'BOOKING',
@@ -269,7 +295,7 @@ describe('SessionRepository session state round trip', () => {
       place: null,
       placeOptions: [],
       notifications: {},
-      state: { comment: null, pending_candidates: [], pending_pin: null, awaiting: null },
+      state: { comment: null, pending_candidates: [] },
       service_id: null,
       assigned_at: 0,
       created_at: 100,
@@ -284,8 +310,6 @@ describe('SessionRepository session state round trip', () => {
         { id: 'place-1', name: 'Parque Caldas' },
         { id: 'place-2', name: 'Terminal de Transportes' },
       ],
-      pending_pin: { lat: 2.4419, lng: -76.6141 },
-      awaiting: null,
     }
 
     const updated = await SessionRepository.updateState({

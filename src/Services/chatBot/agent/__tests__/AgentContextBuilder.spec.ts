@@ -305,8 +305,6 @@ describe('buildAgentContext', () => {
     const state: SessionState = {
       comment: 'casa verde',
       pending_candidates: [{ id: 'p1', name: 'Estación de Policía' }],
-      pending_pin: null,
-      awaiting: null,
     }
     const session = buildMockSession({ state })
     const current = textMsg('current', 100, false, 'hola')
@@ -319,20 +317,20 @@ describe('buildAgentContext', () => {
   })
 
   // chatbot-session-state spec, "Session persisted with a pending pin" / design D4
-  // (task 5.1): a state document saved before this change may still carry a
-  // `pending_pin` (e.g. restored on boot, or still written today by the
-  // deterministic assistant-line flow, which keeps using this field until task
-  // 8.1). The agent context contract no longer has any field derived from it —
-  // the context builder must load and build normally, and the legacy value must
-  // not leak into the agent's facts under any key.
+  // (task 5.1/8.1): a state document saved before this change may still carry a
+  // `pending_pin`/`awaiting` (e.g. restored on boot). Both fields are gone from
+  // `SessionState` as of task 8.1 — the cast below stands in for that legacy,
+  // on-disk JSON shape. The agent context contract has no field derived from
+  // either; the context builder must load and build normally, and the legacy
+  // value must not leak into the agent's facts under any key.
   it('ignores a pending pin left over in session.state: no field in the context carries it', async () => {
     mockFindClientById.mockReturnValue(undefined)
-    const state: SessionState = {
+    const state = {
       comment: null,
       pending_candidates: [],
       pending_pin: { lat: 2.4, lng: -76.6 },
       awaiting: null,
-    }
+    } as unknown as SessionState
     const session = buildMockSession({ state })
     const current = textMsg('current', 100, false, 'frente a la tienda')
     session.messages.set(current.id, current)

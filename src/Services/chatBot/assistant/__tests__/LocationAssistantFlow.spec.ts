@@ -47,6 +47,12 @@ jest.mock('../../../store/Store', () => ({
   },
 }))
 
+const mockResolvePin = jest.fn()
+jest.mock('../../../places/PinPlaceResolver', () => ({
+  __esModule: true,
+  default: { resolve: (...args: unknown[]) => mockResolvePin(...args) },
+}))
+
 const mockBookService = jest.fn()
 jest.mock('../../ServiceBooking', () => ({
   bookService: (...args: unknown[]) => mockBookService(...args),
@@ -101,9 +107,10 @@ function locationMessage(overrides: Partial<WpMessage> = {}): WpMessage {
 
 // setPlace/setState/setStatus mutate the fixture in place, mirroring the real
 // Session class (which updates the field synchronously before persisting) —
-// LocationAssistantFlow relies on reading session.place/session.state right
-// back within the same turn (e.g. a named pin resolving the place, then
-// immediately checking it to decide whether to ask for a comment).
+// LocationAssistantFlow relies on reading session.place/session.status right
+// back within the same turn (e.g. bookService moving the status to
+// REQUESTING_SERVICE, then immediately checking it to decide whether to send
+// the requesting-service prompt).
 function buildSession(overrides: Record<string, unknown> = {}) {
   const session: any = {
     id: 'session-1',
@@ -113,8 +120,6 @@ function buildSession(overrides: Record<string, unknown> = {}) {
     state: {
       comment: null,
       pending_candidates: [],
-      pending_pin: null,
-      awaiting: null,
     } as SessionState,
     chat: {
       getContact: jest.fn().mockResolvedValue({ pushname: '', number: '573', id: 'c1' }),
@@ -136,10 +141,20 @@ function buildSession(overrides: Record<string, unknown> = {}) {
   return session
 }
 
+const PORTERIA_SUR: PlaceInterface = {
+  id: '',
+  name: 'Portería Sur',
+  lat: 2.44,
+  lng: -76.6,
+  location: null,
+  cityId: 'popayan',
+}
+
 describe('LocationAssistantFlow', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     mockFindCityById.mockReturnValue({ id: 'popayan', name: 'Popayán' })
+    mockResolvePin.mockResolvedValue(PORTERIA_SUR)
   })
 
   it('never imports the agent module (no model calls on this flow)', () => {
@@ -148,186 +163,173 @@ describe('LocationAssistantFlow', () => {
     expect(source).not.toMatch(/OpenAIResponsesClient/)
   })
 
-  describe('BOOKING: profile-name shortcut', () => {
-    it('creates the client from the pushname and requests the service in one turn for a named pin', async () => {
+  describe('Client resolution without AI', () => {
+    it('creates the client from the profile name, without asking anything (spec: "Profile name available")', async () => {
       mockFindClientById.mockReturnValue(undefined)
+      const client: ClientInterface = { id: 'c1', name: 'Carlos', phone: '+573', photoUrl: '' }
+      mockCreateClient.mockResolvedValue(client)
       const session = buildSession({
         chat: {
           getContact: jest.fn().mockResolvedValue({ pushname: 'Carlos', number: '573', id: 'c1' }),
         },
       })
 
-      await runLocationAssistantTurn(
-        session as any,
-        locationMessage({ location: { name: 'Portería Sur', lat: 2.44, lng: -76.6 } })
-      )
+      await runLocationAssistantTurn(session as any, locationMessage())
 
       expect(mockCreateClient).toHaveBeenCalledTimes(1)
       expect(mockCreateClient.mock.calls[0][0].pushname).toBe('Carlos')
-
-      expect(session.setPlace).toHaveBeenCalledWith(
-        expect.objectContaining({ name: 'Portería Sur', lat: 2.44, lng: -76.6, cityId: 'popayan' })
-      )
-
-      expect(session.setState).toHaveBeenCalledWith({ awaiting: 'comment' })
-      expect(mockSendGatedMessage).toHaveBeenCalledWith(
-        session,
-        expect.objectContaining({ message: 'requesting:Portería Sur' })
-      )
-    })
-  })
-
-  describe('BOOKING: no profile name', () => {
-    it('asks for the name, then creates the client from the next text message', async () => {
-      mockFindClientById.mockReturnValueOnce(undefined) // location turn: unknown client
-      const session = buildSession()
-
-      await runLocationAssistantTurn(
-        session as any,
-        locationMessage({ location: { name: 'Portería Sur', lat: 2.44, lng: -76.6 } })
-      )
-
-      expect(session.setState).toHaveBeenCalledWith({ awaiting: 'name' })
-      expect(mockSendGatedMessage).toHaveBeenCalledWith(
+      expect(mockBookService).toHaveBeenCalledWith(session, expect.objectContaining({ client }))
+      // No ask-for-name (or any other) message is sent before booking.
+      expect(mockSendGatedMessage).not.toHaveBeenCalledWith(
         session,
         expect.objectContaining({ id: 'ASK_FOR_NAME' })
       )
-      expect(mockCreateClient).not.toHaveBeenCalled()
-
-      // The named pin already resolved session.place during the location turn
-      // (the mutating setPlace mock reflects that); only the client is still missing.
-      expect(session.place).toEqual(expect.objectContaining({ name: 'Portería Sur' }))
-      mockFindClientById.mockReturnValue({ id: 'c1' } as ClientInterface) // client now exists after creation
-
-      await runLocationAssistantTurn(session as any, buildMessage({ msg: 'juan perez' }))
-
-      expect(mockCreateClient).toHaveBeenCalledTimes(1)
-      expect(mockCreateClient.mock.calls[0][0].pushname).toBe('Juan Perez')
-      expect(session.setState).toHaveBeenCalledWith({ awaiting: 'comment' })
     })
-  })
 
-  describe('BOOKING: unnamed pin', () => {
-    it('asks for a reference name, then sets the place from the reply', async () => {
-      mockFindClientById.mockReturnValue({ id: 'c1' } as ClientInterface) // already a client
+    it('creates the client with the placeholder name and continues without sending the ask-for-name message (spec: "No profile name")', async () => {
+      mockFindClientById.mockReturnValue(undefined)
+      const client: ClientInterface = { id: 'c1', name: 'Usuario', phone: '+573', photoUrl: '' }
+      mockCreateClient.mockResolvedValue(client)
       const session = buildSession()
 
       await runLocationAssistantTurn(session as any, locationMessage())
 
-      expect(session.setState).toHaveBeenCalledWith({
-        pending_pin: { lat: 2.44, lng: -76.6 },
-      })
-      expect(session.setState).toHaveBeenCalledWith({ awaiting: 'reference' })
-      expect(mockSendGatedMessage).toHaveBeenCalledWith(
+      expect(mockCreateClient).toHaveBeenCalledTimes(1)
+      expect(mockCreateClient.mock.calls[0][0].pushname).toBe('')
+      expect(mockBookService).toHaveBeenCalledWith(session, expect.objectContaining({ client }))
+      expect(mockSendGatedMessage).not.toHaveBeenCalledWith(
         session,
-        expect.objectContaining({ id: 'ASK_FOR_LOCATION_NAME' })
+        expect.objectContaining({ id: 'ASK_FOR_NAME' })
       )
-      expect(session.setPlace).not.toHaveBeenCalled()
-      expect(session.state.awaiting).toBe('reference')
-
-      await runLocationAssistantTurn(session as any, buildMessage({ msg: 'portería norte' }))
-
-      expect(session.setPlace).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'portería norte',
-          lat: 2.44,
-          lng: -76.6,
-          cityId: 'popayan',
-        })
-      )
-      expect(session.setState).toHaveBeenCalledWith({ pending_pin: null })
     })
 
-    it('re-sends NO_LOCATION_NAME_FOUND for unusable text', async () => {
-      const session = buildSession({
-        state: {
-          comment: null,
-          pending_candidates: [],
-          pending_pin: { lat: 1, lng: 2 },
-          awaiting: 'reference',
-        },
-      })
+    it('does not create a client again when one already exists for the chat', async () => {
+      const client: ClientInterface = { id: 'c1', name: 'Ana', phone: '+573', photoUrl: '' }
+      mockFindClientById.mockReturnValue(client)
+      const session = buildSession()
 
-      await runLocationAssistantTurn(session as any, buildMessage({ msg: 'ok' }))
+      await runLocationAssistantTurn(session as any, locationMessage())
 
-      expect(mockSendGatedMessage).toHaveBeenCalledWith(
-        session,
-        expect.objectContaining({ id: 'NO_LOCATION_NAME_FOUND' })
-      )
-      expect(session.setPlace).not.toHaveBeenCalled()
+      expect(mockCreateClient).not.toHaveBeenCalled()
+      expect(mockBookService).toHaveBeenCalledWith(session, expect.objectContaining({ client }))
     })
   })
 
-  describe('BOOKING: comment then service creation', () => {
-    it('creates the service via bookService and moves to REQUESTING_SERVICE', async () => {
-      mockFindClientById.mockReturnValue({ id: 'c1', name: 'Juan' } as ClientInterface)
-      const place: PlaceInterface = {
+  describe('Place from the pin alone', () => {
+    it('books the pin coordinates named by PinPlaceResolver, without asking for a name or a reference', async () => {
+      mockFindClientById.mockReturnValue({ id: 'c1', name: 'Ana', phone: '+573', photoUrl: '' })
+      const resolved: PlaceInterface = {
         id: '',
-        name: 'Portería Sur',
+        name: 'Cerca de Catay',
         lat: 2.44,
         lng: -76.6,
         location: null,
         cityId: 'popayan',
       }
-      const session = buildSession({
-        place,
-        state: { comment: null, pending_candidates: [], pending_pin: null, awaiting: 'comment' },
-      })
+      mockResolvePin.mockResolvedValue(resolved)
+      const session = buildSession()
 
-      await runLocationAssistantTurn(session as any, buildMessage({ msg: 'casa esquinera' }))
+      await runLocationAssistantTurn(session as any, locationMessage())
 
-      expect(mockBookService).toHaveBeenCalledTimes(1)
-      const [passedSession, params] = mockBookService.mock.calls[0]
-      expect(passedSession).toBe(session)
-      expect(params.place).toBe(place)
-      expect(params.client).toEqual({ id: 'c1', name: 'Juan' })
-      expect(params.comment).toBe('casa esquinera')
+      expect(mockResolvePin).toHaveBeenCalledWith({ name: '', lat: 2.44, lng: -76.6 }, 'popayan')
+      expect(session.setPlace).toHaveBeenCalledWith(resolved)
+      expect(mockBookService).toHaveBeenCalledWith(
+        session,
+        expect.objectContaining({ place: resolved })
+      )
+      expect(mockSendGatedMessage).not.toHaveBeenCalledWith(
+        session,
+        expect.objectContaining({ id: 'ASK_FOR_LOCATION_NAME' })
+      )
+      expect(mockSendGatedMessage).not.toHaveBeenCalledWith(
+        session,
+        expect.objectContaining({ id: 'NO_LOCATION_NAME_FOUND' })
+      )
     })
 
-    it('ends the session on "cancelar" without creating a service', async () => {
-      mockFindClientById.mockReturnValue({ id: 'c1', name: 'Juan' } as ClientInterface)
-      const session = buildSession({
-        place: {
-          id: '',
-          name: 'Portería Sur',
-          lat: 2.44,
-          lng: -76.6,
-          location: null,
-          cityId: 'popayan',
-        },
-        state: { comment: null, pending_candidates: [], pending_pin: null, awaiting: 'comment' },
-      })
-
-      await runLocationAssistantTurn(session as any, buildMessage({ msg: 'cancelar' }))
-
-      expect(mockBookService).not.toHaveBeenCalled()
-      expect(session.setStatus).toHaveBeenCalledWith('COMPLETED')
-    })
-  })
-
-  describe('BOOKING: non-covered pin', () => {
-    it('sends NON_COVERED_AREA and completes the session', async () => {
+    it('ignores a non-covered pin: sends NON_COVERED_AREA, completes the session and never resolves a place', async () => {
       mockFindCityById.mockReturnValue(undefined)
       const session = buildSession()
 
       await runLocationAssistantTurn(session as any, locationMessage())
 
+      expect(mockResolvePin).not.toHaveBeenCalled()
+      expect(mockCreateClient).not.toHaveBeenCalled()
+      expect(mockBookService).not.toHaveBeenCalled()
       expect(mockSendGatedMessage).toHaveBeenCalledWith(
         session,
         expect.objectContaining({ id: 'NON_COVERED_AREA' })
       )
       expect(session.setStatus).toHaveBeenCalledWith('COMPLETED')
-      expect(session.setState).not.toHaveBeenCalled()
-      expect(mockCreateClient).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Service created as soon as the pin resolves', () => {
+    it('books the service and sends the requesting-service prompt once bookService moves the session to REQUESTING_SERVICE', async () => {
+      const client: ClientInterface = { id: 'c1', name: 'Ana', phone: '+573', photoUrl: '' }
+      mockFindClientById.mockReturnValue(client)
+      mockBookService.mockImplementation(async (session) => {
+        await session.setStatus('REQUESTING_SERVICE')
+        return 'service-1'
+      })
+      const session = buildSession()
+
+      await runLocationAssistantTurn(session as any, locationMessage())
+
+      expect(mockBookService).toHaveBeenCalledTimes(1)
+      const [passedSession, params] = mockBookService.mock.calls[0]
+      expect(passedSession).toBe(session)
+      expect(params.place).toEqual(PORTERIA_SUR)
+      expect(params.client).toEqual(client)
+      expect(session.status).toBe('REQUESTING_SERVICE')
+      expect(mockSendGatedMessage).toHaveBeenCalledWith(
+        session,
+        expect.objectContaining({ message: 'requesting:Portería Sur' })
+      )
+    })
+
+    it('does not send the requesting-service prompt when bookService leaves the session in BOOKING (creation failed)', async () => {
+      mockFindClientById.mockReturnValue({ id: 'c1', name: 'Ana', phone: '+573', photoUrl: '' })
+      mockBookService.mockResolvedValue('')
+      const session = buildSession()
+
+      await runLocationAssistantTurn(session as any, locationMessage())
+
+      expect(session.status).toBe('BOOKING')
+      expect(mockSendGatedMessage).not.toHaveBeenCalledWith(
+        session,
+        expect.objectContaining({ id: 'REQUESTING_SERVICE' })
+      )
+    })
+
+    it('still creates the service when the requesting-service prompt is disabled (spec: "Prompt disabled")', async () => {
+      // sendGatedMessage itself no-ops on a disabled message (TurnSupport); this
+      // flow does not need to special-case it, so the prompt send call still
+      // happens — only the real sendGatedMessage would swallow it. Here we
+      // assert the booking call itself is unaffected by the prompt's switch.
+      mockFindClientById.mockReturnValue({ id: 'c1', name: 'Ana', phone: '+573', photoUrl: '' })
+      mockBookService.mockImplementation(async (session) => {
+        await session.setStatus('REQUESTING_SERVICE')
+        return 'service-1'
+      })
+      const session = buildSession()
+
+      await runLocationAssistantTurn(session as any, locationMessage())
+
+      expect(mockBookService).toHaveBeenCalledTimes(1)
+      expect(session.status).toBe('REQUESTING_SERVICE')
     })
   })
 
   describe('BOOKING: defensive no-op', () => {
-    it('does nothing for a bare text message with nothing pending', async () => {
+    it('does nothing for a bare text message before any location has arrived', async () => {
       const session = buildSession()
 
       await runLocationAssistantTurn(session as any, buildMessage({ msg: 'hola' }))
 
+      expect(mockResolvePin).not.toHaveBeenCalled()
+      expect(mockCreateClient).not.toHaveBeenCalled()
+      expect(mockBookService).not.toHaveBeenCalled()
       expect(mockSendGatedMessage).not.toHaveBeenCalled()
       expect(session.setState).not.toHaveBeenCalled()
       expect(session.setStatus).not.toHaveBeenCalled()
@@ -335,15 +337,17 @@ describe('LocationAssistantFlow', () => {
   })
 
   describe('post-creation delegation', () => {
-    it('delegates REQUESTING_SERVICE turns to handleRequestingServiceMessage', async () => {
+    it('delegates REQUESTING_SERVICE turns to handleRequestingServiceMessage (a second pin while a service is active never rebooks)', async () => {
       const session = buildSession({ status: 'REQUESTING_SERVICE' })
-      const message = buildMessage({ msg: 'cancelar' })
+      const message = locationMessage()
 
       await runLocationAssistantTurn(session as any, message)
 
       expect(mockHandleRequestingServiceMessage).toHaveBeenCalledTimes(1)
       expect(mockHandleRequestingServiceMessage.mock.calls[0][0]).toBe(session)
       expect(mockHandleRequestingServiceMessage.mock.calls[0][1]).toBe(message)
+      expect(mockResolvePin).not.toHaveBeenCalled()
+      expect(mockBookService).not.toHaveBeenCalled()
     })
 
     it('delegates SERVICE_IN_PROGRESS turns to handleInTripMessage', async () => {

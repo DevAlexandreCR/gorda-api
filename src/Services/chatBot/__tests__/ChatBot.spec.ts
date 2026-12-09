@@ -77,7 +77,7 @@ function buildSessionRecord(overrides: Partial<SessionInterface> = {}): SessionI
     created_at: 1000,
     updated_at: null,
     notifications: { greeting: false, assigned: false, arrived: false, completed: false },
-    state: { comment: null, pending_candidates: [], pending_pin: null, awaiting: null },
+    state: { comment: null, pending_candidates: [] },
     ...overrides,
   }
 }
