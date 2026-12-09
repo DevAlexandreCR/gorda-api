@@ -190,6 +190,38 @@ describe('PlaceSearchRepository.getCatalog()', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Display names (task 10.3, spec "Place names are delivered without stray
+// whitespace"): the catalog is cleaned once on load, not rewritten in the
+// database.
+// ---------------------------------------------------------------------------
+
+describe('PlaceSearchRepository - display names', () => {
+  it('returns a catalog name with a leading space cleaned for a strong candidate', async () => {
+    const { repository } = makeRepository([row('p1', ' Campanario Centro Comercial')])
+
+    const result = await repository.searchWithSuggestions('campanario centro comercial')
+
+    expect(result.hasStrongCandidate).toBe(true)
+    expect(result.candidates[0].name).toBe('Campanario Centro Comercial')
+  })
+
+  it('offers a catalog name with a trailing space cleaned in the non-strong candidate list', async () => {
+    // "Placita Campesina Terminal " is the design doc's own example of a
+    // stray-spaced catalog name that used to reach a candidate list as is.
+    const { repository } = makeRepository([
+      row('p1', 'Placita Campesina Terminal '),
+      row('p2', 'Terminal De Transportes'),
+    ])
+
+    const result = await repository.searchWithSuggestions('terminal')
+
+    expect(result.hasStrongCandidate).toBe(false)
+    const placita = result.candidates.find((c) => c.id === 'p1')
+    expect(placita?.name).toBe('Placita Campesina Terminal')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // `place_search_verdict` log (design D5: keeps the event name, gains `rule`,
 // `candidateCount` and `notAPlace`)
 // ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@ import { ClientInterface } from '../../Interfaces/ClientInterface'
 import { ChatBotMessage } from '../../Types/ChatBotMessage'
 import { ServiceInterface } from '../../Interfaces/ServiceInterface'
 import { invalidateRebookTicket } from './serviceActions/RebookTicketStore'
+import { cleanDisplayName } from '../places/PlaceMatcher'
 
 export interface BookServiceParams {
   place: PlaceInterface
@@ -54,6 +55,12 @@ export async function createService(params: CreateServiceParams): Promise<Servic
   const cityId = place.cityId || 'popayan'
   service.start_loc = {
     ...place,
+    // Task 10.3 (design D5 "Display names"): this is the one write path
+    // every bot-created service goes through (bookService, RebookService's
+    // expiry re-book), so the pickup name is cleaned here even though its
+    // other callers (search candidates, PinPlaceResolver) already hand it a
+    // clean name.
+    name: cleanDisplayName(place.name),
     city: cityId,
     country: Store.getInstance().findCountryByCity(cityId),
   }

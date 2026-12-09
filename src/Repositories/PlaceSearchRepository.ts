@@ -4,6 +4,7 @@ import {
   PlaceMatcherCatalogEntry,
   PlaceMatcherIndex,
   buildIndex,
+  cleanDisplayName,
   match,
 } from '../Services/places/PlaceMatcher'
 
@@ -123,7 +124,10 @@ class PlaceSearchRepository {
       { type: QueryTypes.SELECT }
     )
 
-    this.catalog = rows
+    // Task 10.3: 147+ catalog rows are stored with stray spaces; names are
+    // cleaned here (not rewritten in the database) so every candidate and
+    // pin name built from this cached catalog is already clean.
+    this.catalog = rows.map((row) => ({ ...row, name: cleanDisplayName(row.name) }))
     this.indexesByCity.clear()
     this.loadedAt = Date.now()
   }

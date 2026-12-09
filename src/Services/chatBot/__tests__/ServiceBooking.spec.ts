@@ -42,7 +42,7 @@ jest.mock('../../../Container/Container', () => ({
   },
 }))
 
-import { bookService } from '../ServiceBooking'
+import { bookService, createService } from '../ServiceBooking'
 import ServiceRepository from '../../../Repositories/ServiceRepository'
 import { PlaceInterface } from '../../../Interfaces/PlaceInterface'
 import { ClientInterface } from '../../../Interfaces/ClientInterface'
@@ -249,5 +249,46 @@ describe('ServiceBooking.bookService', () => {
     })
 
     expect(consumeRebookTicket('wp-client-1', '573001234567')).toBeNull()
+  })
+})
+
+// Task 10.3 (design D5 "Display names"): createService is the one write path
+// every bot-created service goes through, so it cleans the pickup name even
+// when its own caller did not.
+describe('ServiceBooking.createService', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockCountFn.mockReset()
+    mockCountFn.mockResolvedValue(0)
+    MockedContainer.getServiceHistoryRepository.mockReturnValue({ count: mockCountFn })
+  })
+
+  it('writes a clean start_loc.name when the place name carries stray whitespace', async () => {
+    const strayPlace: PlaceInterface = {
+      ...mockPlace,
+      name: '  Vereda  De Torres ',
+    }
+    const createdService = {
+      id: 'svc-5',
+      client_id: '573001234567',
+      wp_client_id: 'wp-client-1',
+      phone: '+573001234567',
+      name: 'Test User',
+      start_loc: strayPlace,
+      status: 'pending',
+    }
+    ;(ServiceRepository.create as jest.Mock).mockResolvedValue(createdService)
+
+    await createService({
+      wpClientId: 'wp-client-1',
+      chatId: '573001234567@c.us',
+      place: strayPlace,
+      phone: '+573001234567',
+      name: 'Test User',
+      assertStillValid: jest.fn().mockResolvedValue(undefined),
+    })
+
+    const capturedService = (ServiceRepository.create as jest.Mock).mock.calls[0][0]
+    expect(capturedService.start_loc.name).toBe('Vereda De Torres')
   })
 })

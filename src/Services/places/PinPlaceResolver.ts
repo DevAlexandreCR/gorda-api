@@ -3,7 +3,7 @@ import config from '../../../config'
 import MessageHelper from '../../Helpers/MessageHelper'
 import { PlaceInterface } from '../../Interfaces/PlaceInterface'
 import { WpLocation } from '../../Types/WpLocation'
-import { PlaceMatcherCatalogEntry } from './PlaceMatcher'
+import { PlaceMatcherCatalogEntry, cleanDisplayName } from './PlaceMatcher'
 
 const EARTH_RADIUS_METERS = 6371000
 const METERS_PER_ROUNDING_STEP = 50
@@ -21,15 +21,6 @@ function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number)
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(dLng / 2) ** 2
   return 2 * EARTH_RADIUS_METERS * Math.asin(Math.sqrt(Math.min(1, a)))
-}
-
-/**
- * Collapses stray/repeated whitespace and trims the ends, without touching
- * case or accents (this is a display helper, not the matcher's `normalize`).
- * 147+ catalog names are stored with stray spaces (design D5).
- */
-function cleanDisplayName(name: string): string {
-  return name.replace(/\s+/g, ' ').trim()
 }
 
 /**
