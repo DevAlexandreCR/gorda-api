@@ -63,6 +63,7 @@ function buildSession(status: string, wpClientId = 'wp-1') {
     id: 'session-1',
     status,
     wp_client_id: wpClientId,
+    service_id: 'svc-1',
   } as unknown as import('../../../Models/Session').default
 }
 
@@ -181,7 +182,7 @@ describe('dispatchTurn: chatBot line, REQUESTING_SERVICE', () => {
     await dispatchTurn(session, message)
 
     expect(cancelServiceMock).toHaveBeenCalledTimes(1)
-    expect(cancelServiceMock).toHaveBeenCalledWith(session)
+    expect(cancelServiceMock).toHaveBeenCalledWith(session.service_id, session)
     expect(runAgentTurnMock).not.toHaveBeenCalled()
     expect(insistServiceMock).not.toHaveBeenCalled()
   })
@@ -193,8 +194,9 @@ describe('dispatchTurn: chatBot line, REQUESTING_SERVICE', () => {
     await dispatchTurn(session, message)
 
     expect(insistServiceMock).toHaveBeenCalledTimes(1)
-    expect(insistServiceMock.mock.calls[0][0]).toBe(session)
-    const sendFn = insistServiceMock.mock.calls[0][1] as (m: unknown) => Promise<void>
+    expect(insistServiceMock.mock.calls[0][0]).toBe(session.service_id)
+    expect(insistServiceMock.mock.calls[0][1]).toBe(session)
+    const sendFn = insistServiceMock.mock.calls[0][2] as (m: unknown) => Promise<void>
     await sendFn({ enabled: true } as never)
     expect(sendGatedMessageMock).toHaveBeenCalledWith(session, { enabled: true })
     expect(runAgentTurnMock).not.toHaveBeenCalled()

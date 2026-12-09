@@ -170,21 +170,30 @@ describe('DeterministicHandlers', () => {
     it('cancels the active service and completes the session', async () => {
       const session = buildSession('svc-1')
 
-      await cancelService(session as any)
+      await cancelService(session.service_id, session as any)
 
       expect(ServiceRepository.findServiceById).toHaveBeenCalledWith('svc-1')
       expect(cancelMock).toHaveBeenCalledTimes(1)
       expect(session.setStatus).toHaveBeenCalledWith('completed')
     })
 
-    it('does nothing when the session has no active service', async () => {
+    it('does nothing when there is no active service', async () => {
       const session = buildSession(null)
 
-      await cancelService(session as any)
+      await cancelService(session.service_id, session as any)
 
       expect(ServiceRepository.findServiceById).not.toHaveBeenCalled()
       expect(cancelMock).not.toHaveBeenCalled()
       expect(session.setStatus).not.toHaveBeenCalled()
+    })
+
+    // Design D9/D13 (task 7.2): the service-action step (task 7.4) resolves a
+    // service id without necessarily having a session to go with it.
+    it('cancels the service without a session, and does not try to complete one', async () => {
+      await cancelService('svc-1')
+
+      expect(ServiceRepository.findServiceById).toHaveBeenCalledWith('svc-1')
+      expect(cancelMock).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -192,7 +201,7 @@ describe('DeterministicHandlers', () => {
     it('bumps created_at, clears the pending timeout and sends INSISTING', async () => {
       const session = buildSession('svc-1')
 
-      await insistService(session as any, mockSendMessage)
+      await insistService(session.service_id, session as any, mockSendMessage)
 
       expect(mockCancelTimeout).toHaveBeenCalledWith('svc-1', session.chat_id)
       expect(mockSendMessage).toHaveBeenCalledTimes(1)
@@ -203,10 +212,29 @@ describe('DeterministicHandlers', () => {
     it('still sends INSISTING when there is no active service', async () => {
       const session = buildSession(null)
 
-      await insistService(session as any, mockSendMessage)
+      await insistService(session.service_id, session as any, mockSendMessage)
 
       expect(mockCancelTimeout).not.toHaveBeenCalled()
       expect(mockSendMessage).toHaveBeenCalledTimes(1)
+    })
+
+    // Design D9/D13 (task 7.2): bumps the service without clearing any
+    // session-bound timeout (there is no session to read wp_client_id/chat_id
+    // from), and still sends INSISTING when a send function is given.
+    it('bumps created_at without a session, and skips the timeout clear', async () => {
+      await insistService('svc-1', undefined, mockSendMessage)
+
+      expect(mockCancelTimeout).not.toHaveBeenCalled()
+      expect(mockSendMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('does nothing when no send function is given', async () => {
+      const session = buildSession('svc-1')
+
+      await insistService(session.service_id, session as any)
+
+      expect(mockCancelTimeout).toHaveBeenCalledWith('svc-1', session.chat_id)
+      expect(mockSendMessage).not.toHaveBeenCalled()
     })
   })
 

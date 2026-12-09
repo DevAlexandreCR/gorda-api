@@ -55,11 +55,11 @@ export async function dispatchTurn(session: Session, message: WpMessage): Promis
 
   if (session.status === Session.STATUS_REQUESTING_SERVICE) {
     if (isCancelButton(message)) {
-      await cancelService(session)
+      await cancelService(session.service_id, session)
       return
     }
     if (isInsistMessage(message)) {
-      await insistService(session, (m) => sendGatedMessage(session, m))
+      await insistService(session.service_id, session, (m) => sendGatedMessage(session, m))
       return
     }
   }

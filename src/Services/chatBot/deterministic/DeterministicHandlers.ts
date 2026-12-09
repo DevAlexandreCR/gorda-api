@@ -18,9 +18,9 @@ import { interactiveReplyId } from '../../whatsapp/interactive/interactiveReplyI
 // dispatcher (task 3.1) and the agent executor (task 2.7).
 export type SendMessage = (message: ChatBotMessage) => Promise<void>
 
-async function loadService(session: Session): Promise<Service | null> {
-  if (!session.service_id) return null
-  const record = await ServiceRepository.findServiceById(session.service_id)
+async function loadServiceById(serviceId: string | null): Promise<Service | null> {
+  if (!serviceId) return null
+  const record = await ServiceRepository.findServiceById(serviceId)
   const service = new Service()
   Object.assign(service, record)
   return service
@@ -57,20 +57,28 @@ export function isInsistMessage(message: WpMessage): boolean {
 }
 
 /**
- * Cancels the session's active service and completes the session (ported
- * from `RequestingService`/`ServiceInProgress`). Reused by
+ * Cancels a service and, when a session is given, completes it (ported from
+ * `RequestingService`/`ServiceInProgress`). Reused by
  * `handleRequestingServiceMessage`, `handleInTripMessage`, the chatBot-line
  * CANCEL button short-circuit (task 3.1) and the agent executor's
  * `cancel_service` action (task 2.7). Sends nothing itself: the CANCELED
  * catalog message is delivered by `WhatsAppClient.serviceChanged`'s RTDB
  * listener once the status write lands, same event-driven role as today
- * (design D7).
+ * (design D7/D13) — `sendMessage` is accepted only to keep this function's
+ * shape symmetric with `insistService` for task 7.4's session-less dispatch
+ * step, which resolves a service id and calls both the same way.
  */
-export async function cancelService(session: Session): Promise<void> {
-  const service = await loadService(session)
+export async function cancelService(
+  serviceId: string | null,
+  session?: Session,
+  sendMessage?: SendMessage
+): Promise<void> {
+  const service = await loadServiceById(serviceId)
   if (!service) return
   await service.cancel()
-  await session.setStatus(Session.STATUS_COMPLETED)
+  if (session) {
+    await session.setStatus(Session.STATUS_COMPLETED)
+  }
 }
 
 /**
@@ -79,20 +87,31 @@ export async function cancelService(session: Session): Promise<void> {
  * directly (ported from `RequestingService.restartService`). Reused by
  * `handleRequestingServiceMessage`, the chatBot-line INSIST button
  * short-circuit and the agent executor's `insist_service` action.
+ * `session` is optional (design D9/D13): session-less callers (task 7.4)
+ * still get the `INSISTING` send, just without the timeout-clearing step,
+ * which needs the session's `wp_client_id`/`chat_id`.
  */
-export async function insistService(session: Session, sendMessage: SendMessage): Promise<void> {
-  const service = await loadService(session)
+export async function insistService(
+  serviceId: string | null,
+  session?: Session,
+  sendMessage?: SendMessage
+): Promise<void> {
+  const service = await loadServiceById(serviceId)
   if (service?.id) {
     const newCreatedAt = dayjs().unix()
     service.created_at = newCreatedAt
     await Database.dbServices().child(service.id).update({ created_at: newCreatedAt })
 
-    const whatsappClient = Store.getInstance().getWhatsAppClient(session.wp_client_id)
-    if (whatsappClient) {
-      whatsappClient.cancelTimeout(service.id, session.chat_id)
+    if (session) {
+      const whatsappClient = Store.getInstance().getWhatsAppClient(session.wp_client_id)
+      if (whatsappClient) {
+        whatsappClient.cancelTimeout(service.id, session.chat_id)
+      }
     }
   }
-  await sendMessage(Messages.getSingleMessage(MessagesEnum.INSISTING))
+  if (sendMessage) {
+    await sendMessage(Messages.getSingleMessage(MessagesEnum.INSISTING))
+  }
 }
 
 /**
@@ -121,9 +140,9 @@ export async function handleRequestingServiceMessage(
   sendMessage: SendMessage
 ): Promise<void> {
   if (isCancelMessage(message)) {
-    await cancelService(session)
+    await cancelService(session.service_id, session)
   } else if (isInsistMessage(message)) {
-    await insistService(session, sendMessage)
+    await insistService(session.service_id, session, sendMessage)
   } else {
     await askForCancelWhileFindDriver(sendMessage)
   }
@@ -137,6 +156,6 @@ export async function handleRequestingServiceMessage(
  */
 export async function handleInTripMessage(session: Session, message: WpMessage): Promise<void> {
   if (isCancelMessage(message)) {
-    await cancelService(session)
+    await cancelService(session.service_id, session)
   }
 }

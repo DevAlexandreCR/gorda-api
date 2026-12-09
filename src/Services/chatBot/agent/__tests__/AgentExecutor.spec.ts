@@ -75,6 +75,7 @@ function buildSession(overrides: Record<string, unknown> = {}) {
   return {
     id: 'session-1',
     chat_id: '573001234567@c.us',
+    service_id: 'svc-1',
     place: null as PlaceInterface | null,
     state: { comment: null, pending_candidates: [], pending_pin: null, awaiting: null },
     chat: { getContact: jest.fn().mockResolvedValue({ pushname: '', number: '573', id: 'c1' }) },
@@ -335,7 +336,7 @@ describe('AgentExecutor.executeAgentActions', () => {
 
     await executeAgentActions(session as any, [{ type: 'cancel_service' }] as AgentAction[], ctx)
 
-    expect(mockCancelService).toHaveBeenCalledWith(session)
+    expect(mockCancelService).toHaveBeenCalledWith(session.service_id, session)
   })
 
   it('insist_service: delegates to DeterministicHandlers.insistService with the turn sendMessage', async () => {
@@ -344,7 +345,7 @@ describe('AgentExecutor.executeAgentActions', () => {
 
     await executeAgentActions(session as any, [{ type: 'insist_service' }] as AgentAction[], ctx)
 
-    expect(mockInsistService).toHaveBeenCalledWith(session, ctx.sendMessage)
+    expect(mockInsistService).toHaveBeenCalledWith(session.service_id, session, ctx.sendMessage)
   })
 
   it('escalate_support: moves the session to SUPPORT and reports escalated', async () => {

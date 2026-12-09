@@ -252,12 +252,12 @@ export async function executeAgentActions(
         break
 
       case 'cancel_service':
-        await cancelService(session)
+        await cancelService(session.service_id, session)
         executed.push(action.type)
         break
 
       case 'insist_service':
-        await insistService(session, ctx.sendMessage)
+        await insistService(session.service_id, session, ctx.sendMessage)
         executed.push(action.type)
         break
 

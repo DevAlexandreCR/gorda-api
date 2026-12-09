@@ -7,6 +7,7 @@ jest.mock('../../Services/firebase/Database', () => {
   type QueryParams = {
     orderBy?: string
     limit?: number
+    equalTo?: string
   }
 
   const onCalls: Array<{
@@ -19,16 +20,38 @@ jest.mock('../../Services/firebase/Database', () => {
     eventType: string
     cb: (...args: unknown[]) => void
   }> = []
+  // Keyed by `${orderBy}:${equalTo}`, set by __setQueryResult (task 7.2's
+  // findActiveServiceId tests) so each `.orderByChild(x).equalTo(y).once('value', ...)`
+  // resolves to its own fixture snapshot.
+  const queryResults = new Map<string, Record<string, unknown>[]>()
+
+  function keyFor(params: QueryParams): string {
+    return `${params.orderBy ?? ''}:${params.equalTo ?? ''}`
+  }
 
   function createQueryNode(params: QueryParams) {
     return {
       orderByChild: (field: string) => createQueryNode({ ...params, orderBy: field }),
       limitToLast: (n: number) => createQueryNode({ ...params, limit: n }),
+      equalTo: (value: string) => createQueryNode({ ...params, equalTo: value }),
       on: (eventType: string, cb: (...args: unknown[]) => void) => {
         onCalls.push({ params: { ...params }, eventType, cb })
       },
       off: (eventType: string, cb: (...args: unknown[]) => void) => {
         offCalls.push({ params: { ...params }, eventType, cb })
+      },
+      once: (
+        eventType: string,
+        successCb: (snapshot: {
+          forEach: (cb: (child: { val: () => unknown }) => void) => void
+        }) => void
+      ) => {
+        const records = queryResults.get(keyFor(params)) ?? []
+        successCb({
+          forEach: (cb) => {
+            records.forEach((record) => cb({ val: () => record }))
+          },
+        })
       },
     }
   }
@@ -39,6 +62,10 @@ jest.mock('../../Services/firebase/Database', () => {
       dbServices: () => createQueryNode({}),
       __onCalls: onCalls,
       __offCalls: offCalls,
+      __setQueryResult: (orderBy: string, equalTo: string, records: Record<string, unknown>[]) => {
+        queryResults.set(`${orderBy}:${equalTo}`, records)
+      },
+      __clearQueryResults: () => queryResults.clear(),
     },
   }
 })
@@ -102,5 +129,93 @@ describe('ServiceRepository.onServiceChanged (design D7, spec: chatbot-session-s
 
     expect(offCalls).toHaveLength(2)
     expect(offCalls[1].cb).toBe(handlerB)
+  })
+})
+
+describe('ServiceRepository.findActiveServiceId (design D9, task 7.2)', () => {
+  beforeEach(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__clearQueryResults()
+  })
+
+  it('returns the id of a matching pending service (e.g. operator-created, no session)', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setQueryResult('status', 'pending', [
+      {
+        id: 'svc-op',
+        client_id: 'client-1',
+        wp_client_id: 'wp-1',
+        created_at: 100,
+        status: 'pending',
+      },
+    ])
+
+    const result = await ServiceRepository.findActiveServiceId('client-1', 'wp-1')
+
+    expect(result).toBe('svc-op')
+  })
+
+  it('picks the most recent of two matching active services', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setQueryResult('status', 'pending', [
+      {
+        id: 'svc-old',
+        client_id: 'client-1',
+        wp_client_id: 'wp-1',
+        created_at: 100,
+        status: 'pending',
+      },
+      {
+        id: 'svc-new',
+        client_id: 'client-1',
+        wp_client_id: 'wp-1',
+        created_at: 200,
+        status: 'pending',
+      },
+    ])
+
+    const result = await ServiceRepository.findActiveServiceId('client-1', 'wp-1')
+
+    expect(result).toBe('svc-new')
+  })
+
+  it('ignores services for another client or another line, and falls back to in_progress', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setQueryResult('status', 'pending', [
+      {
+        id: 'svc-other-client',
+        client_id: 'client-2',
+        wp_client_id: 'wp-1',
+        created_at: 100,
+        status: 'pending',
+      },
+      {
+        id: 'svc-other-line',
+        client_id: 'client-1',
+        wp_client_id: 'wp-2',
+        created_at: 100,
+        status: 'pending',
+      },
+    ])
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setQueryResult('status', 'in_progress', [
+      {
+        id: 'svc-trip',
+        client_id: 'client-1',
+        wp_client_id: 'wp-1',
+        created_at: 50,
+        status: 'in_progress',
+      },
+    ])
+
+    const result = await ServiceRepository.findActiveServiceId('client-1', 'wp-1')
+
+    expect(result).toBe('svc-trip')
+  })
+
+  it('returns null when neither status has a matching service', async () => {
+    const result = await ServiceRepository.findActiveServiceId('client-1', 'wp-1')
+
+    expect(result).toBeNull()
   })
 })
