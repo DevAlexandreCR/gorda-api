@@ -55,6 +55,16 @@ class MessageRepository {
     return record ? this.mapMessage(record) : null
   }
 
+  // Flips the inbound row's `processed` flag only, without the chat-list/realtime
+  // side effects addMessage's findOrCreate carries (ChatRepository.updateChatWithMessage,
+  // ChatRealtimeGateway.emitMessageCreated) — the admin panel already saw this message
+  // when it was first persisted as unprocessed. Used by the service-action step (design
+  // D9, task 7.4) to mark a session-less action's inbound row processed, mirroring
+  // SessionRepository.setProcessedMsgs' direct-update pattern for the session-bound case.
+  public async markProcessed(wpClientId: string, messageId: string): Promise<void> {
+    await WhatsappMessageRecord.update({ processed: true }, { where: { wpClientId, messageId } })
+  }
+
   public async addMessage(
     wpClientId: string,
     chatId: string,

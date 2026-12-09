@@ -110,6 +110,9 @@ export default class MessageHelper {
     'claro',
     'thanks',
     'thank you',
+    'muchas gracias',
+    'me avisas',
+    'quedo atento',
   ].map((x) => MessageHelper.normalize(x))
 
   /**

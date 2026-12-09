@@ -433,7 +433,7 @@ function makeFreshSessionRecord(overrides: Partial<SessionInterface> = {}): Sess
     created_at: 1000,
     updated_at: null,
     notifications: { greeting: false, assigned: false, arrived: false, completed: false },
-    state: { comment: null, pending_candidates: [], pending_pin: null, awaiting: null },
+    state: { comment: null, pending_candidates: [] },
     ...overrides,
   }
 }
@@ -865,15 +865,15 @@ describe('Session.setState / setStatus state clearing', () => {
         { id: 'place-2', name: 'Terminal de Transportes' },
       ],
     })
-    await session.setState({ pending_pin: { lat: 2.4419, lng: -76.6141 } })
+    await session.setState({ comment: 'en la puerta blanca' })
 
     // Round trip: pending_candidates set by the first patch survives the second
-    // patch untouched, and pending_pin from the second patch is present too.
+    // patch untouched, and comment from the second patch is present too.
     expect(session.state.pending_candidates).toEqual([
       { id: 'place-1', name: 'Parque Caldas' },
       { id: 'place-2', name: 'Terminal de Transportes' },
     ])
-    expect(session.state.pending_pin).toEqual({ lat: 2.4419, lng: -76.6141 })
+    expect(session.state.comment).toBe('en la puerta blanca')
     expect(updateStateSpy).toHaveBeenCalledTimes(2)
     expect(updateStateSpy).toHaveBeenLastCalledWith(session)
   })
@@ -889,8 +889,6 @@ describe('Session.setState / setStatus state clearing', () => {
     expect(session.state).toEqual({
       comment: null,
       pending_candidates: [],
-      pending_pin: null,
-      awaiting: null,
     })
     expect(updateStatusSpy).toHaveBeenCalledWith(session)
   })

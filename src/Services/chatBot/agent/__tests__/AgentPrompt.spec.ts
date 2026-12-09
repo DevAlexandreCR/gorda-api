@@ -7,6 +7,15 @@ describe('AgentPrompt', () => {
     expect(prompt.length).toBeGreaterThan(0)
   })
 
+  // Task 5.1: the action and its pending-pin bookkeeping are removed from the
+  // backend (schema/validator/executor); the prompt must not advertise either
+  // one. A full rewrite of the pin guidance itself is task 5.7.
+  it('no longer advertises the removed set_place_from_location action or the pending-pin flag', () => {
+    const prompt = getAgentPrompt()
+    expect(prompt).not.toContain('set_place_from_location')
+    expect(prompt).not.toContain('pending_pin_awaiting_reference')
+  })
+
   it('caches the prompt after the first read (no re-read on subsequent calls)', () => {
     // `jest.spyOn(fs, 'readFileSync')` fails with "Cannot redefine property"
     // on this Node's `fs` module (non-configurable export), so the module is
@@ -53,9 +62,9 @@ describe('AgentPrompt', () => {
     expect(actionTypes).toEqual([
       'set_client_name',
       'set_place',
-      'set_place_from_location',
       'set_comment',
       'create_service',
+      'add_service_note',
       'cancel_service',
       'insist_service',
       'escalate_support',

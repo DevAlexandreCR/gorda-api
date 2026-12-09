@@ -41,6 +41,11 @@ jest.mock('../../ServiceBooking', () => ({
   bookService: (...args: unknown[]) => mockBookService(...args),
 }))
 
+const mockEnsureClient = jest.fn()
+jest.mock('../../ClientResolution', () => ({
+  ensureClient: (...args: unknown[]) => mockEnsureClient(...args),
+}))
+
 const mockCancelService = jest.fn()
 const mockInsistService = jest.fn()
 jest.mock('../../deterministic/DeterministicHandlers', () => ({
@@ -48,9 +53,15 @@ jest.mock('../../deterministic/DeterministicHandlers', () => ({
   insistService: (...args: unknown[]) => mockInsistService(...args),
 }))
 
-import { executeAgentActions, storePendingPin, AgentExecutorContext } from '../AgentExecutor'
+// Flat singleton mock (ServiceRepository is `export default new X()`, so no
+// `__esModule`/`default` wrapper is needed — see DeterministicHandlers.spec.ts).
+const mockAppendComment = jest.fn()
+jest.mock('../../../../Repositories/ServiceRepository', () => ({
+  appendComment: (...args: unknown[]) => mockAppendComment(...args),
+}))
+
+import { executeAgentActions, AgentExecutorContext } from '../AgentExecutor'
 import { AgentAction } from '../AgentPrompt'
-import { MessagesEnum } from '../../MessagesEnum'
 import { WpMessage } from '../../../../Types/WpMessage'
 import { MessageTypes } from '../../../whatsapp/constants/MessageTypes'
 import { PlaceInterface } from '../../../../Interfaces/PlaceInterface'
@@ -72,17 +83,31 @@ function buildMessage(overrides: Partial<WpMessage> = {}): WpMessage {
 }
 
 function buildSession(overrides: Record<string, unknown> = {}) {
-  return {
+  const session: any = {
     id: 'session-1',
     chat_id: '573001234567@c.us',
+    service_id: 'svc-1',
     place: null as PlaceInterface | null,
     state: { comment: null, pending_candidates: [], pending_pin: null, awaiting: null },
     chat: { getContact: jest.fn().mockResolvedValue({ pushname: '', number: '573', id: 'c1' }) },
-    setPlace: jest.fn().mockResolvedValue(undefined),
-    setState: jest.fn().mockResolvedValue(undefined),
     setStatus: jest.fn().mockResolvedValue(undefined),
     ...overrides,
   }
+  // Mirrors the real Session.setPlace/setState (Models/Session.ts), which mutate
+  // `this.place`/`this.state` directly: AgentExecutor's automatic-booking check
+  // (design D1) reads `session.place`/`session.state.comment` after the action loop,
+  // so a test double must reflect a set_place/set_comment action the same way.
+  if (!('setPlace' in overrides)) {
+    session.setPlace = jest.fn(async (place: PlaceInterface) => {
+      session.place = place
+    })
+  }
+  if (!('setState' in overrides)) {
+    session.setState = jest.fn(async (patch: Record<string, unknown>) => {
+      session.state = { ...session.state, ...patch }
+    })
+  }
+  return session
 }
 
 function buildCtx(overrides: Partial<AgentExecutorContext> = {}): AgentExecutorContext {
@@ -167,105 +192,24 @@ describe('AgentExecutor.executeAgentActions', () => {
     consoleErrorSpy.mockRestore()
   })
 
-  it('set_place_from_location: builds the place from the current message pin and reference', async () => {
+  // Task 5.1 (design D3/D4): `set_place_from_location` and its coverage-check halt
+  // were removed from the executor entirely — GPS pin handling moves out of the agent
+  // turn (task 5.3 pre-sets the place at the dispatcher instead). A location on
+  // `ctx.currentMessage` is no longer special-cased by any action here.
+  it('a location on the current message gets no special treatment: only the matching action runs', async () => {
     const session = buildSession()
     const ctx = buildCtx({
       currentMessage: buildMessage({ location: { name: 'pin', lat: 2.44, lng: -76.6 } }),
     })
-    mockFindCityById.mockReturnValue({ id: 'popayan' })
 
     const result = await executeAgentActions(
       session as any,
-      [{ type: 'set_place_from_location', reference: 'frente a la panadería' }] as AgentAction[],
-      ctx
-    )
-
-    expect(mockFindCityById).toHaveBeenCalledWith('popayan')
-    expect(session.setPlace).toHaveBeenCalledWith({
-      id: '',
-      name: 'frente a la panadería',
-      lat: 2.44,
-      lng: -76.6,
-      location: null,
-      cityId: 'popayan',
-    })
-    expect(session.setState).toHaveBeenCalledWith({ pending_pin: null })
-    expect(result).toEqual({ executed: ['set_place_from_location'], suppressReply: false })
-  })
-
-  it('set_place_from_location: falls back to session.state.pending_pin when the current turn has no location', async () => {
-    const session = buildSession({
-      state: {
-        comment: null,
-        pending_candidates: [],
-        pending_pin: { lat: 1, lng: 2 },
-        awaiting: null,
-      },
-    })
-    const ctx = buildCtx({ currentMessage: buildMessage({ location: null }) })
-    mockFindCityById.mockReturnValue({ id: 'popayan' })
-
-    await executeAgentActions(
-      session as any,
-      [{ type: 'set_place_from_location', reference: 'la esquina' }] as AgentAction[],
-      ctx
-    )
-
-    expect(session.setPlace).toHaveBeenCalledWith(
-      expect.objectContaining({ lat: 1, lng: 2, name: 'la esquina' })
-    )
-  })
-
-  it('set_place_from_location: not reported in executed when there is neither a location this turn nor a pending pin', async () => {
-    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-    const session = buildSession()
-    const ctx = buildCtx({ currentMessage: buildMessage({ location: null }) })
-
-    const result = await executeAgentActions(
-      session as any,
-      [
-        { type: 'set_place_from_location', reference: 'la esquina' },
-        { type: 'set_comment', text: 'still runs' },
-      ] as AgentAction[],
+      [{ type: 'set_comment', text: 'still runs' }] as AgentAction[],
       ctx
     )
 
     expect(session.setPlace).not.toHaveBeenCalled()
-    expect(result.executed).toEqual(['set_comment'])
-    consoleErrorSpy.mockRestore()
-  })
-
-  it('set_place_from_location: outside coverage sends NON_COVERED_AREA, completes the session, and halts the turn', async () => {
-    const session = buildSession()
-    const sendMessage = jest.fn().mockResolvedValue(undefined)
-    const ctx = buildCtx({
-      sendMessage,
-      currentMessage: buildMessage({ location: { name: 'pin', lat: 0, lng: 0 } }),
-    })
-    mockFindCityById.mockReturnValue(undefined)
-
-    const result = await executeAgentActions(
-      session as any,
-      [
-        { type: 'set_place_from_location', reference: 'lejos' },
-        { type: 'set_comment', text: 'should not run' },
-      ] as AgentAction[],
-      ctx
-    )
-
-    expect(sendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ id: MessagesEnum.NON_COVERED_AREA })
-    )
-    expect(session.setStatus).toHaveBeenCalledWith('COMPLETED')
-    expect(session.setPlace).not.toHaveBeenCalled()
-    // No place was applied here — the pin resolved but fell outside coverage — so
-    // `executed` must not claim set_place_from_location, even though `halted` already
-    // stops the loop on its own.
-    expect(result).toEqual({
-      executed: [],
-      suppressReply: false,
-      halted: 'non_covered_area',
-    })
+    expect(result).toEqual({ executed: ['set_comment'], suppressReply: false })
   })
 
   it('set_comment: stores the comment on session.state', async () => {
@@ -281,7 +225,11 @@ describe('AgentExecutor.executeAgentActions', () => {
     expect(session.setState).toHaveBeenCalledWith({ comment: 'casa verde puerta blanca' })
   })
 
-  it('create_service: books the service with the session place, current client and stored comment, and suppresses the reply', async () => {
+  // design D1 ("The backend books; the model only proposes", task 5.2): create_service
+  // is a no-op hint by itself — the automatic-booking check below (autoBookIfReady) is
+  // the only write path, so it runs identically whether or not create_service is in
+  // the turn's accepted actions.
+  describe('automatic booking (design D1, task 5.2)', () => {
     const place: PlaceInterface = {
       id: 'p1',
       name: 'Campanario',
@@ -291,60 +239,311 @@ describe('AgentExecutor.executeAgentActions', () => {
       cityId: 'popayan',
     }
     const client: ClientInterface = { id: 'c1', name: 'Ana', phone: '+573', photoUrl: '' }
-    const session = buildSession({
-      place,
-      state: { comment: 'casa verde', pending_candidates: [], pending_pin: null, awaiting: null },
+
+    // Task 10.1, spec "Agent stores no comment": session.state.comment is already
+    // 'casa verde' (as TurnDispatcher.handleBookingPin now stores it before the agent
+    // runs, design D3); the turn's actions carry no set_comment at all, and bookService
+    // still receives the backend-stored text.
+    it('create_service: books through ensureClient once the place is confirmed and no service exists yet, and suppresses the reply', async () => {
+      const session = buildSession({
+        place,
+        service_id: null,
+        state: { comment: 'casa verde', pending_candidates: [], pending_pin: null, awaiting: null },
+      })
+      mockEnsureClient.mockResolvedValue(client)
+      const ctx = buildCtx()
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'create_service' }] as AgentAction[],
+        ctx
+      )
+
+      expect(mockEnsureClient).toHaveBeenCalledWith(session)
+      expect(mockBookService).toHaveBeenCalledWith(session, {
+        place,
+        client,
+        comment: 'casa verde',
+        sendMessage: ctx.sendMessage,
+      })
+      expect(result).toEqual({
+        executed: ['create_service'],
+        suppressReply: true,
+        autoBooked: true,
+      })
     })
-    mockFindClientById.mockReturnValue(client)
+
+    // Task 10.1, spec "Agent rewrites the comment": session.state.comment already
+    // holds a backend-stored pin-time note; set_comment in this turn's actions
+    // replaces it (plain object-spread merge, same as any other setState patch), and
+    // bookService receives the model's text, not the earlier one.
+    it('set_comment replaces a comment already stored on the session before booking', async () => {
+      const session = buildSession({
+        place,
+        service_id: null,
+        state: {
+          comment: 'frente a la panadería',
+          pending_candidates: [],
+          pending_pin: null,
+          awaiting: null,
+        },
+      })
+      mockEnsureClient.mockResolvedValue(client)
+      const ctx = buildCtx()
+
+      const result = await executeAgentActions(
+        session as any,
+        [
+          { type: 'set_comment', text: 'casa azul de rejas blancas' },
+          { type: 'create_service' },
+        ] as AgentAction[],
+        ctx
+      )
+
+      expect(session.setState).toHaveBeenCalledWith({ comment: 'casa azul de rejas blancas' })
+      expect(mockBookService).toHaveBeenCalledWith(session, {
+        place,
+        client,
+        comment: 'casa azul de rejas blancas',
+        sendMessage: ctx.sendMessage,
+      })
+      expect(result.autoBooked).toBe(true)
+    })
+
+    it('create_service: is a no-op by itself — no booking without a confirmed place', async () => {
+      const session = buildSession({ place: null, service_id: null })
+      const ctx = buildCtx()
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'create_service' }] as AgentAction[],
+        ctx
+      )
+
+      expect(mockEnsureClient).not.toHaveBeenCalled()
+      expect(mockBookService).not.toHaveBeenCalled()
+      expect(result).toEqual({ executed: ['create_service'], suppressReply: false })
+    })
+
+    // Scenario: "Place set without create_service" (spec "Service creation turn sends
+    // the catalog confirmation only") — the model sets the place and replies without
+    // create_service; the backend books anyway.
+    it('books after set_place alone, with no create_service action in the turn', async () => {
+      const session = buildSession({
+        place: null,
+        service_id: null,
+        state: { comment: null, pending_candidates: [], pending_pin: null, awaiting: null },
+      })
+      mockFindById.mockResolvedValue(place)
+      mockEnsureClient.mockResolvedValue(client)
+      const ctx = buildCtx()
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'set_place', placeId: 'p1' }] as AgentAction[],
+        ctx
+      )
+
+      expect(session.setPlace).toHaveBeenCalledWith(place)
+      expect(mockBookService).toHaveBeenCalledWith(session, {
+        place,
+        client,
+        comment: null,
+        sendMessage: ctx.sendMessage,
+      })
+      expect(result).toEqual({
+        executed: ['set_place'],
+        suppressReply: true,
+        autoBooked: true,
+      })
+    })
+
+    // Scenario: "Unknown customer books without a name" — no client row exists yet
+    // for this chat; ensureClient (not Store.findClientById directly) is the only
+    // client-resolution path the booking step uses, so a brand-new customer is
+    // never asked for a name before booking.
+    it('books for a customer with no client row yet, through ensureClient alone', async () => {
+      const session = buildSession({
+        place: null,
+        service_id: null,
+        state: { comment: null, pending_candidates: [], pending_pin: null, awaiting: null },
+      })
+      mockFindById.mockResolvedValue(place)
+      mockFindClientById.mockReturnValue(undefined)
+      mockEnsureClient.mockResolvedValue(client)
+      const ctx = buildCtx()
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'set_place', placeId: 'p1' }] as AgentAction[],
+        ctx
+      )
+
+      expect(mockEnsureClient).toHaveBeenCalledWith(session)
+      expect(mockFindClientById).not.toHaveBeenCalled()
+      expect(mockCreateClient).not.toHaveBeenCalled()
+      expect(mockBookService).toHaveBeenCalledWith(
+        session,
+        expect.objectContaining({ place, client })
+      )
+      expect(result.autoBooked).toBe(true)
+      expect(result.suppressReply).toBe(true)
+    })
+
+    it('does not book twice when the model also emits create_service alongside set_place in the same turn', async () => {
+      const session = buildSession({
+        place: null,
+        service_id: null,
+        state: { comment: null, pending_candidates: [], pending_pin: null, awaiting: null },
+      })
+      mockFindById.mockResolvedValue(place)
+      mockEnsureClient.mockResolvedValue(client)
+      const ctx = buildCtx()
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'set_place', placeId: 'p1' }, { type: 'create_service' }] as AgentAction[],
+        ctx
+      )
+
+      expect(mockBookService).toHaveBeenCalledTimes(1)
+      expect(result.executed).toEqual(['set_place', 'create_service'])
+      expect(result.autoBooked).toBe(true)
+    })
+
+    it('does not book when a service already exists for this session', async () => {
+      const session = buildSession({ place, service_id: 'svc-existing' })
+      const ctx = buildCtx()
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'create_service' }] as AgentAction[],
+        ctx
+      )
+
+      expect(mockEnsureClient).not.toHaveBeenCalled()
+      expect(mockBookService).not.toHaveBeenCalled()
+      expect(result).toEqual({ executed: ['create_service'], suppressReply: false })
+    })
+
+    // Scenario: no booking when the output escalates to support — even though the
+    // place was already confirmed and no service exists yet, escalate_support must
+    // block the automatic-booking check (spec "Support escalation and failure
+    // fallback": the agent's own reply is sent instead, so booking here would be a
+    // second, conflicting response for the same turn).
+    it('does not book when the output escalates to support, even with a confirmed place and no existing service', async () => {
+      const session = buildSession({ place, service_id: null })
+      const ctx = buildCtx()
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'escalate_support' }] as AgentAction[],
+        ctx
+      )
+
+      expect(session.setStatus).toHaveBeenCalledWith('SUPPORT')
+      expect(mockEnsureClient).not.toHaveBeenCalled()
+      expect(mockBookService).not.toHaveBeenCalled()
+      expect(result).toEqual({
+        executed: ['escalate_support'],
+        suppressReply: false,
+        escalated: true,
+      })
+    })
+  })
+
+  // chatbot-agent-conversation spec, "Late notes reach the driver" / design D6.
+  describe('add_service_note', () => {
+    it('Reference after booking: delegates to ServiceRepository.appendComment and reports it executed', async () => {
+      const session = buildSession({ service_id: 'svc-1' })
+      const ctx = buildCtx()
+      mockAppendComment.mockResolvedValue(true)
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'add_service_note', text: 'es la casa verde de dos pisos' }] as AgentAction[],
+        ctx
+      )
+
+      expect(mockAppendComment).toHaveBeenCalledWith('svc-1', 'es la casa verde de dos pisos')
+      expect(result).toEqual({ executed: ['add_service_note'], suppressReply: false })
+    })
+
+    it('Note limit reached: is NOT reported executed when appendComment reports the bound was hit', async () => {
+      const session = buildSession({ service_id: 'svc-1' })
+      const ctx = buildCtx()
+      mockAppendComment.mockResolvedValue(false)
+
+      const result = await executeAgentActions(
+        session as any,
+        [{ type: 'add_service_note', text: 'una referencia más' }] as AgentAction[],
+        ctx
+      )
+
+      expect(mockAppendComment).toHaveBeenCalledWith('svc-1', 'una referencia más')
+      expect(result).toEqual({ executed: [], suppressReply: false })
+    })
+  })
+
+  // Design D8 (task 5.6): cancel_service/insist_service speak only through the
+  // catalog (CANCELED/INSISTING, design D13), so the executor must suppress the
+  // model's own reply for both, and report sessionEnded only for cancel_service —
+  // the signal AgentTurn uses to skip the reply send entirely instead of hitting
+  // the retired DiscardedTurnError('completed') bug (design D8 context).
+  it('cancel_service: delegates to DeterministicHandlers.cancelService, suppresses the reply and reports sessionEnded when it commits', async () => {
+    mockCancelService.mockResolvedValue(true)
+    const session = buildSession()
     const ctx = buildCtx()
 
     const result = await executeAgentActions(
       session as any,
-      [{ type: 'create_service' }] as AgentAction[],
+      [{ type: 'cancel_service' }] as AgentAction[],
       ctx
     )
 
-    expect(mockFindClientById).toHaveBeenCalledWith(session.chat_id)
-    expect(mockBookService).toHaveBeenCalledWith(session, {
-      place,
-      client,
-      comment: 'casa verde',
-      sendMessage: ctx.sendMessage,
+    expect(mockCancelService).toHaveBeenCalledWith(session.service_id, session)
+    expect(result).toEqual({
+      executed: ['cancel_service'],
+      suppressReply: true,
+      sessionEnded: true,
     })
-    expect(result).toEqual({ executed: ['create_service'], suppressReply: true })
   })
 
-  it('create_service: skips defensively when the session has no place or no client is cached', async () => {
+  // Fix (validator finding L2): cancelService now reports whether cancelIfActive
+  // actually committed (e.g. the service already reached a terminal status by the
+  // time this turn ran). sessionEnded must not be reported when it didn't — the
+  // session was never actually completed, so AgentTurn must not skip the reply
+  // send on its account.
+  it('cancel_service: still suppresses the reply, but does not report sessionEnded when cancelService does not commit', async () => {
+    mockCancelService.mockResolvedValue(false)
     const session = buildSession()
-    mockFindClientById.mockReturnValue(undefined)
     const ctx = buildCtx()
 
     const result = await executeAgentActions(
       session as any,
-      [{ type: 'create_service' }] as AgentAction[],
+      [{ type: 'cancel_service' }] as AgentAction[],
       ctx
     )
 
-    expect(mockBookService).not.toHaveBeenCalled()
-    expect(result.suppressReply).toBe(true)
+    expect(mockCancelService).toHaveBeenCalledWith(session.service_id, session)
+    expect(result).toEqual({
+      executed: ['cancel_service'],
+      suppressReply: true,
+    })
   })
 
-  it('cancel_service: delegates to DeterministicHandlers.cancelService', async () => {
+  it('insist_service: delegates to DeterministicHandlers.insistService with the turn sendMessage and suppresses the reply', async () => {
     const session = buildSession()
     const ctx = buildCtx()
 
-    await executeAgentActions(session as any, [{ type: 'cancel_service' }] as AgentAction[], ctx)
+    const result = await executeAgentActions(
+      session as any,
+      [{ type: 'insist_service' }] as AgentAction[],
+      ctx
+    )
 
-    expect(mockCancelService).toHaveBeenCalledWith(session)
-  })
-
-  it('insist_service: delegates to DeterministicHandlers.insistService with the turn sendMessage', async () => {
-    const session = buildSession()
-    const ctx = buildCtx()
-
-    await executeAgentActions(session as any, [{ type: 'insist_service' }] as AgentAction[], ctx)
-
-    expect(mockInsistService).toHaveBeenCalledWith(session, ctx.sendMessage)
+    expect(mockInsistService).toHaveBeenCalledWith(session.service_id, session, ctx.sendMessage)
+    expect(result).toEqual({ executed: ['insist_service'], suppressReply: true })
   })
 
   it('escalate_support: moves the session to SUPPORT and reports escalated', async () => {
@@ -365,8 +564,8 @@ describe('AgentExecutor.executeAgentActions', () => {
     })
   })
 
-  it('applies multiple actions in order and returns them all in executed', async () => {
-    const session = buildSession()
+  it('applies multiple actions in order, auto-booking once every action has run', async () => {
+    const session = buildSession({ service_id: null })
     const ctx = buildCtx()
     mockFindById.mockResolvedValue({
       id: 'p1',
@@ -376,7 +575,7 @@ describe('AgentExecutor.executeAgentActions', () => {
       location: null,
       cityId: 'popayan',
     })
-    mockFindClientById.mockReturnValue({ id: 'c1', name: 'Ana', phone: '+573', photoUrl: '' })
+    mockEnsureClient.mockResolvedValue({ id: 'c1', name: 'Ana', phone: '+573', photoUrl: '' })
 
     const result = await executeAgentActions(
       session as any,
@@ -396,15 +595,11 @@ describe('AgentExecutor.executeAgentActions', () => {
       'create_service',
     ])
     expect(result.suppressReply).toBe(true)
-  })
-})
-
-describe('storePendingPin', () => {
-  it('persists the pin coordinates on session.state via setState', async () => {
-    const session = buildSession()
-
-    await storePendingPin(session as any, { name: 'pin', lat: 3.1, lng: -76.2 })
-
-    expect(session.setState).toHaveBeenCalledWith({ pending_pin: { lat: 3.1, lng: -76.2 } })
+    expect(result.autoBooked).toBe(true)
+    expect(mockBookService).toHaveBeenCalledTimes(1)
+    expect(mockBookService).toHaveBeenCalledWith(
+      session,
+      expect.objectContaining({ comment: 'puerta blanca' })
+    )
   })
 })

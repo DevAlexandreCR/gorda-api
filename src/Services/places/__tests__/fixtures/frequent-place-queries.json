@@ -1,0 +1,2687 @@
+[
+  {
+    "query": "bello horizonte",
+    "count": 93,
+    "oldStrong": true
+  },
+  {
+    "query": "villa del viento",
+    "count": 84,
+    "oldStrong": true
+  },
+  {
+    "query": "centro",
+    "count": 81,
+    "oldStrong": false
+  },
+  {
+    "query": "ciudad jardin",
+    "count": 81,
+    "oldStrong": true
+  },
+  {
+    "query": "pueblillo",
+    "count": 77,
+    "oldStrong": true
+  },
+  {
+    "query": "servicio",
+    "count": 74,
+    "oldStrong": false
+  },
+  {
+    "query": "campo bello",
+    "count": 62,
+    "oldStrong": true
+  },
+  {
+    "query": "la esmeralda",
+    "count": 62,
+    "oldStrong": true
+  },
+  {
+    "query": "la pamba",
+    "count": 44,
+    "oldStrong": true
+  },
+  {
+    "query": "la paz",
+    "count": 44,
+    "oldStrong": true
+  },
+  {
+    "query": "campamento",
+    "count": 41,
+    "oldStrong": true
+  },
+  {
+    "query": "hospital san jose",
+    "count": 41,
+    "oldStrong": true
+  },
+  {
+    "query": "pandiguando",
+    "count": 39,
+    "oldStrong": true
+  },
+  {
+    "query": "campobello",
+    "count": 37,
+    "oldStrong": true
+  },
+  {
+    "query": "palace",
+    "count": 36,
+    "oldStrong": true
+  },
+  {
+    "query": "portales del norte",
+    "count": 36,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio valencia",
+    "count": 34,
+    "oldStrong": false
+  },
+  {
+    "query": "las americas",
+    "count": 34,
+    "oldStrong": true
+  },
+  {
+    "query": "lugar de recogida",
+    "count": 32,
+    "oldStrong": false
+  },
+  {
+    "query": "santa clara",
+    "count": 32,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio modelo",
+    "count": 31,
+    "oldStrong": false
+  },
+  {
+    "query": "lomas de granada",
+    "count": 30,
+    "oldStrong": true
+  },
+  {
+    "query": "un servicio",
+    "count": 29,
+    "oldStrong": false
+  },
+  {
+    "query": "yanaconas",
+    "count": 28,
+    "oldStrong": true
+  },
+  {
+    "query": "villa docente",
+    "count": 27,
+    "oldStrong": true
+  },
+  {
+    "query": "yambitara",
+    "count": 27,
+    "oldStrong": true
+  },
+  {
+    "query": "chapinero",
+    "count": 26,
+    "oldStrong": false
+  },
+  {
+    "query": "lugar de recogida no especificado",
+    "count": 26,
+    "oldStrong": false
+  },
+  {
+    "query": "la ximena",
+    "count": 25,
+    "oldStrong": true
+  },
+  {
+    "query": "los sauces",
+    "count": 24,
+    "oldStrong": true
+  },
+  {
+    "query": "belalcazar",
+    "count": 23,
+    "oldStrong": false
+  },
+  {
+    "query": "campanario",
+    "count": 23,
+    "oldStrong": false
+  },
+  {
+    "query": "campo aragon",
+    "count": 23,
+    "oldStrong": true
+  },
+  {
+    "query": "quintanar de la pradera",
+    "count": 23,
+    "oldStrong": true
+  },
+  {
+    "query": "santa ines",
+    "count": 23,
+    "oldStrong": false
+  },
+  {
+    "query": "condominio versalles",
+    "count": 22,
+    "oldStrong": true
+  },
+  {
+    "query": "hotel san martin",
+    "count": 22,
+    "oldStrong": false
+  },
+  {
+    "query": "san camilo",
+    "count": 22,
+    "oldStrong": true
+  },
+  {
+    "query": "cadillal",
+    "count": 21,
+    "oldStrong": true
+  },
+  {
+    "query": "calatrava",
+    "count": 21,
+    "oldStrong": true
+  },
+  {
+    "query": "crucero de puelenje",
+    "count": 21,
+    "oldStrong": true
+  },
+  {
+    "query": "san eduardo",
+    "count": 21,
+    "oldStrong": true
+  },
+  {
+    "query": "romboy de chapinero",
+    "count": 20,
+    "oldStrong": false
+  },
+  {
+    "query": "terraplaza",
+    "count": 20,
+    "oldStrong": true
+  },
+  {
+    "query": "valle robledo",
+    "count": 20,
+    "oldStrong": false
+  },
+  {
+    "query": "antonio narino",
+    "count": 19,
+    "oldStrong": false
+  },
+  {
+    "query": "hacienda yambitara",
+    "count": 19,
+    "oldStrong": true
+  },
+  {
+    "query": "unicomfacauca centro",
+    "count": 19,
+    "oldStrong": true
+  },
+  {
+    "query": "boulevard rose",
+    "count": 18,
+    "oldStrong": true
+  },
+  {
+    "query": "el recuerdo norte",
+    "count": 18,
+    "oldStrong": true
+  },
+  {
+    "query": "hojarasca",
+    "count": 18,
+    "oldStrong": true
+  },
+  {
+    "query": "jose maria obando",
+    "count": 18,
+    "oldStrong": true
+  },
+  {
+    "query": "via al bosque",
+    "count": 18,
+    "oldStrong": true
+  },
+  {
+    "query": "condominio san nicolas",
+    "count": 17,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio belalcazar",
+    "count": 16,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio palace",
+    "count": 16,
+    "oldStrong": false
+  },
+  {
+    "query": "colina campestre",
+    "count": 16,
+    "oldStrong": true
+  },
+  {
+    "query": "condominio monte lugano",
+    "count": 16,
+    "oldStrong": false
+  },
+  {
+    "query": "el recuerdo",
+    "count": 16,
+    "oldStrong": false
+  },
+  {
+    "query": "la ladera",
+    "count": 16,
+    "oldStrong": true
+  },
+  {
+    "query": "maria occidente",
+    "count": 16,
+    "oldStrong": true
+  },
+  {
+    "query": "montemayor",
+    "count": 16,
+    "oldStrong": true
+  },
+  {
+    "query": "san jose",
+    "count": 16,
+    "oldStrong": false
+  },
+  {
+    "query": "santa elena",
+    "count": 16,
+    "oldStrong": false
+  },
+  {
+    "query": "vereda gonzalez",
+    "count": 16,
+    "oldStrong": true
+  },
+  {
+    "query": "villa del norte",
+    "count": 16,
+    "oldStrong": true
+  },
+  {
+    "query": "acuarelas del bosque",
+    "count": 15,
+    "oldStrong": false
+  },
+  {
+    "query": "aida lucia",
+    "count": 15,
+    "oldStrong": true
+  },
+  {
+    "query": "balcon del norte",
+    "count": 15,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio san jose",
+    "count": 15,
+    "oldStrong": true
+  },
+  {
+    "query": "club campestre",
+    "count": 15,
+    "oldStrong": true
+  },
+  {
+    "query": "coliseo la estancia",
+    "count": 15,
+    "oldStrong": true
+  },
+  {
+    "query": "el empedrado",
+    "count": 15,
+    "oldStrong": true
+  },
+  {
+    "query": "la aldea",
+    "count": 15,
+    "oldStrong": true
+  },
+  {
+    "query": "los naranjos",
+    "count": 15,
+    "oldStrong": true
+  },
+  {
+    "query": "san ignacio",
+    "count": 15,
+    "oldStrong": true
+  },
+  {
+    "query": "altos de morinda",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "claros del bosque",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "d1centro",
+    "count": 14,
+    "oldStrong": false
+  },
+  {
+    "query": "dean bajo",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "el uvo",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "el valencia",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "las guacas",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "puelenje",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "retiro bajo",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "rio blanco",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "santa helena",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "torres del rio",
+    "count": 14,
+    "oldStrong": true
+  },
+  {
+    "query": "altos de antigua",
+    "count": 13,
+    "oldStrong": true
+  },
+  {
+    "query": "bellohorizonte",
+    "count": 13,
+    "oldStrong": false
+  },
+  {
+    "query": "camilo torres",
+    "count": 13,
+    "oldStrong": true
+  },
+  {
+    "query": "condominio la rivera",
+    "count": 13,
+    "oldStrong": true
+  },
+  {
+    "query": "la primavera",
+    "count": 13,
+    "oldStrong": true
+  },
+  {
+    "query": "los hoyos",
+    "count": 13,
+    "oldStrong": true
+  },
+  {
+    "query": "portachuelo",
+    "count": 13,
+    "oldStrong": true
+  },
+  {
+    "query": "terminal",
+    "count": 13,
+    "oldStrong": false
+  },
+  {
+    "query": "valencia",
+    "count": 13,
+    "oldStrong": false
+  },
+  {
+    "query": "vereda de torres",
+    "count": 13,
+    "oldStrong": false
+  },
+  {
+    "query": "antigua real",
+    "count": 12,
+    "oldStrong": true
+  },
+  {
+    "query": "carantanta",
+    "count": 12,
+    "oldStrong": false
+  },
+  {
+    "query": "cerritos de la paz",
+    "count": 12,
+    "oldStrong": false
+  },
+  {
+    "query": "hospital susana lopez",
+    "count": 12,
+    "oldStrong": true
+  },
+  {
+    "query": "llanos de calibio",
+    "count": 12,
+    "oldStrong": true
+  },
+  {
+    "query": "los comuneros",
+    "count": 12,
+    "oldStrong": true
+  },
+  {
+    "query": "quintas de jose miguel",
+    "count": 12,
+    "oldStrong": true
+  },
+  {
+    "query": "rincon de la estancia",
+    "count": 12,
+    "oldStrong": false
+  },
+  {
+    "query": "timbio",
+    "count": 12,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio la paz",
+    "count": 11,
+    "oldStrong": false
+  },
+  {
+    "query": "bosques de morinda",
+    "count": 11,
+    "oldStrong": true
+  },
+  {
+    "query": "bulevar",
+    "count": 11,
+    "oldStrong": false
+  },
+  {
+    "query": "clinica san rafael",
+    "count": 11,
+    "oldStrong": true
+  },
+  {
+    "query": "condominio monserrat",
+    "count": 11,
+    "oldStrong": true
+  },
+  {
+    "query": "jorge eliecer gaitan",
+    "count": 11,
+    "oldStrong": true
+  },
+  {
+    "query": "los rosales del modelo",
+    "count": 11,
+    "oldStrong": true
+  },
+  {
+    "query": "monserrat plaza",
+    "count": 11,
+    "oldStrong": false
+  },
+  {
+    "query": "portal de los eucaliptos",
+    "count": 11,
+    "oldStrong": true
+  },
+  {
+    "query": "portal del cerro",
+    "count": 11,
+    "oldStrong": true
+  },
+  {
+    "query": "reserva del bosque",
+    "count": 11,
+    "oldStrong": true
+  },
+  {
+    "query": "torres del campestre",
+    "count": 11,
+    "oldStrong": false
+  },
+  {
+    "query": "un movil",
+    "count": 11,
+    "oldStrong": true
+  },
+  {
+    "query": "asturias",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio el recuerdo",
+    "count": 10,
+    "oldStrong": false
+  },
+  {
+    "query": "bella vista",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "bellavista",
+    "count": 10,
+    "oldStrong": false
+  },
+  {
+    "query": "bosque encantado",
+    "count": 10,
+    "oldStrong": false
+  },
+  {
+    "query": "clinica la estancia",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "el bambu",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "el refugio",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "hospital del norte",
+    "count": 10,
+    "oldStrong": false
+  },
+  {
+    "query": "junin",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "la campina",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "la sombrilla",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "las vegas",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "nuevo japon",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "popayan",
+    "count": 10,
+    "oldStrong": false
+  },
+  {
+    "query": "prados del norte",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "restaurante il gallo",
+    "count": 10,
+    "oldStrong": false
+  },
+  {
+    "query": "retiro alto",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "rio verde",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "sena norte",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "tunel alto",
+    "count": 10,
+    "oldStrong": true
+  },
+  {
+    "query": "alicante",
+    "count": 9,
+    "oldStrong": true
+  },
+  {
+    "query": "arrayanes de la hacienda 2",
+    "count": 9,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio las americas",
+    "count": 9,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio pandiguando",
+    "count": 9,
+    "oldStrong": false
+  },
+  {
+    "query": "bosques de occidente",
+    "count": 9,
+    "oldStrong": true
+  },
+  {
+    "query": "catay",
+    "count": 9,
+    "oldStrong": true
+  },
+  {
+    "query": "centro recreativo pisoje",
+    "count": 9,
+    "oldStrong": false
+  },
+  {
+    "query": "condominio tribek",
+    "count": 9,
+    "oldStrong": false
+  },
+  {
+    "query": "entrepinos",
+    "count": 9,
+    "oldStrong": true
+  },
+  {
+    "query": "esmeralda",
+    "count": 9,
+    "oldStrong": false
+  },
+  {
+    "query": "hola",
+    "count": 9,
+    "oldStrong": false
+  },
+  {
+    "query": "hotel paraiso real",
+    "count": 9,
+    "oldStrong": false
+  },
+  {
+    "query": "jardines de paz",
+    "count": 9,
+    "oldStrong": true
+  },
+  {
+    "query": "pajonal",
+    "count": 9,
+    "oldStrong": true
+  },
+  {
+    "query": "pomona",
+    "count": 9,
+    "oldStrong": true
+  },
+  {
+    "query": "rosales de la hacienda",
+    "count": 9,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio caldas",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "buenas noches para un servicio",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "cafetales de la hacienda",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "campo verde",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "conjunto reservas del uvo",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "corsocial",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "dean alto",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "discoteca new york",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "el mirador",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "el placer",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "el tablazo",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "empedrado",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "hospital susana",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "loma de la virgen",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "parcelacion san francisco",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "portales del macizo",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "porteria antigua 4 etapa",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "potreritos de la hacienda",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "punta larga",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "quintas de pomona",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "recuerdo norte",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "restaurante carantanta",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "restaurante ilgallo",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "torres de milano",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "villa alejandra",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "villa del bosque",
+    "count": 8,
+    "oldStrong": false
+  },
+  {
+    "query": "villa del viento etapa 4",
+    "count": 8,
+    "oldStrong": true
+  },
+  {
+    "query": "alfonso lopez",
+    "count": 7,
+    "oldStrong": true
+  },
+  {
+    "query": "antes del cementerio central",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio el tablazo",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio plateado",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "bosques del pinar",
+    "count": 7,
+    "oldStrong": true
+  },
+  {
+    "query": "boulevard",
+    "count": 7,
+    "oldStrong": true
+  },
+  {
+    "query": "cantabria",
+    "count": 7,
+    "oldStrong": true
+  },
+  {
+    "query": "colinas de calicanto",
+    "count": 7,
+    "oldStrong": true
+  },
+  {
+    "query": "el cadillal",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "el limonar",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "hojarasca bosque residencial",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "iglesia santo domingo",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "la castellana campestre",
+    "count": 7,
+    "oldStrong": true
+  },
+  {
+    "query": "la estancia",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "la sala",
+    "count": 7,
+    "oldStrong": true
+  },
+  {
+    "query": "las garzas",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "vallerrobledo",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "villa mercedes",
+    "count": 7,
+    "oldStrong": true
+  },
+  {
+    "query": "zona 10",
+    "count": 7,
+    "oldStrong": false
+  },
+  {
+    "query": "bambu",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio bolivar",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio el refugio",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio san ignacio",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio yanaconas",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "bbc del centro",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "bloques de moscopan",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "bosques de las garzas",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "boulevar rose",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "bulevar rose",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "camino viejo",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "ciudad 2000",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "clinica santa gracia",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "compostela",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "condominio santa barbara",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "conjunto balmoral",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "d1 de la chirimia",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "edificio edgar negret",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "el centro",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "el lugar de recogida",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "el ortigal",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "el sotareno",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "guayabal",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "habitanya 2",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "ikonos",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "la arboleda",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "la hojarasca",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "la maria occidente",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "la terminal",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "la violeta",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "limonar",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "modelo",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "montemayor porteria",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "movil",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "parque caldas",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "pueblillo alto",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "rancho grande",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "reserva de la hacienda",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "san bernardino",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "san nicolas",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "sendero de eucaliptos",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "tomas cipriano",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "tribek",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "urbanizacion pomona",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "valle robledo reservado",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "vasquez cobo",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "vereda gonzales",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "vereda gonzalez punto reciclaje",
+    "count": 6,
+    "oldStrong": false
+  },
+  {
+    "query": "vereda lame",
+    "count": 6,
+    "oldStrong": true
+  },
+  {
+    "query": "31 de marzo",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "5 de abril",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "altos de compostela",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "americas",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "antigua 1",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "antigua 2",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "antigua 3",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "antigua 4",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "antiguo liceo",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio campamento",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio centro",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio colombia primera etapa",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio la esmeralda",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio la pamba",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio la ximena",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio pueblillo",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "berlin",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "bosques del marques",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "caminos del bosque",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "campoaragon",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "comuneros",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "condominio vivento",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "conjunto cerritos de la paz",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "conjunto residencial camino viejo",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "edificio solarium",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "el rancho de lucho",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "estadio ciro lopez",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "fucha",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "habitanya",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "habitanya porteria 2",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "hospital maria occidente",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "kilometros dos via al huila",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "lacteos detras de alpina",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "los campos",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "mirador",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "montesol",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "nuevo amanecer",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "obando",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "palace segunda etapa",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "parque industrial",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "pickup place not provided",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "pizzeria el recuerdo",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "portal de catay",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "portal de pomona",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "porteria bariloche",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "puerto madero",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "rincon de coomeva",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "samuel silverio",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "san fernando campestre",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "santa catalina residencial",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "sena centro",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "senderos de eucalipto",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "solicitar un servicio",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "teatro guillermo valencia",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "torres del bosque",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "urbanizacion la violeta",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "vallerobledo",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "villa alicia",
+    "count": 5,
+    "oldStrong": true
+  },
+  {
+    "query": "villa campanela",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "villadocente",
+    "count": 5,
+    "oldStrong": false
+  },
+  {
+    "query": "altos del rio",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "arena rose",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "arrayanes de la hacienda",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "balmoral",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio junin",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio la sombrilla",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio retiro bajo",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio santa clara",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio santa elena",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio solidaridad",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio suizo",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "bbc centro",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "bosques de pomona",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "boulevar",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "br valencia",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "buenas",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "buenas para un servicio",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "cantina vip",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "capilla 52",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "centro expo utiles",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "ciudad jardin sushi express",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "ciudadela san eduardo",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "club de leones",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "club popayan",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "colinas de pomona",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "condominio la cabana",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "condominio marsella campobello",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "condominio san fernando campestre variante norte",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "conejitas",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "conjunto cerrado entrepinos",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "conjunto montemayor",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "conjunto residencial rio verde",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "el cubo",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "el mismo lugar de siempre",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "el terminal",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "entre pinos",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "estadio",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "facultad de ingenieria civil",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "floresta norte",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "funeraria jardines de paz",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "isla bonita",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "jp licores",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "kikos",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "la cordillera",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "la fortaleza",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "la maria",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "la reserva del bosque",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "la rivera",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "las guacas primera etapa",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "loma linda",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "machangara",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "maderas del sur",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "magnolios de la hacienda",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "monserrat",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "monte sol",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "museo efrain martinez",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "para pedir un servicio",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "parcelacion la lomita",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "parque carantanta",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "pisoje",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "pizza di casa",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "pontevedra",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "porteria hacienda yambitara",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "primero de mayo",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "reserva de la cordillera",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "restaurante el quijote",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "salon de eventos milan",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "santa fe bajo",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "santa lucia",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "solidaridad",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "sushi express",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "torre molinos",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "torres de catania",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "tunel bajo",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "unicomfacauca",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "urbanizacion villa alejandra",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "vallerobledo reservado",
+    "count": 4,
+    "oldStrong": true
+  },
+  {
+    "query": "vereda la playa",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "villa alejandra via al bosque",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "villa colombia",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "villa del sur",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "villa garcia",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "zona 46",
+    "count": 4,
+    "oldStrong": false
+  },
+  {
+    "query": "altos de la maria",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "altos de santa ines",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "altos del jardin",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "arrayanes del uvo",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "banco de la republica",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "bar el sotareno",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "bariloche",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio antiguo liceo",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio antonio narino",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio bello horizonte",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio bolivar galeria",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio cadillal",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio campobello",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio catay",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio chapinero",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio comuneros",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio el uvo",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio gran bretana",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "barrio la estancia",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio las guacas",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio los angeles",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio los angeles pisoje",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "barrio obando",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "benito juarez",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "bosques de la alhambra",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "bosques del campestre",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "bosques del pilar",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "buenos dias para un servicio",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "cafe la palma",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "cai del barrio el mirador",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "calicanto",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "camino viejo club residencial",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "casa rosada",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "casona vip",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "ciudadela llanos de calibio",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "colegio suiza",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "colinas de fucha",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "compostela unidad residencial",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "condominio barcelona",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "conjunto camino viejo",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "conjunto cerrado maria gracia",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "conjunto la calleja",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "conjunto la rioja",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "conjunto montesol",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "conjunto residencial la estacion",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "conjunto san miguel del rio",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "dizi",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "domino s pizza",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "dominos",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "drogueria",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "ecohotel el paraiso real en rio blanco",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "edificio altos de compostela",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "edificio miravalle barrio modelo",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "el aguante",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "el berlin",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "el crucero de puelenje",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "el eden de mis abuelos",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "el estadio",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "el fogon de la abuela",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "el obando",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "el quijote",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "esta direccion",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "estadero villa campanela",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "facultad de ciencias contables semaforos tulcan",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "frente a la uri",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "galicia",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "germania",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "guaduales conjunto cerrado",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "guaduales de la hacienda",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "guayacanes del rio",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "heladeria danna",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "hospital universitario san jose",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "hostal san marcos",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "iconos",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "iglesia de la paz",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "julumito",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "kikos santa clara",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "kilometros dos via al huila colina arcoiris",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "la colina campestre",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "la gran victoria",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "la isabela",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "la jimena",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "la posada del rancho",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "la villa",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "la ximena vega de prieto",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "land",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "las franciscanas",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "loma de cartagena",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "los arrayanes del uvo",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "lugar de recogida no indicado",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "magestic hall",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "maria gracia",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "morinda via al bosque",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "morinda vittal",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "nueva granada",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "opium",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "palace ii etapa",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "para solicitar un servicio",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "para un servicio",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "parcelacion san millan",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "parcelaciones santa barbara",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "pinar de la vega",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "pino pardo campestre",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "plazuelas de la hacienda por la aldea",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "poblado san esteban",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "polideportivo barrio berlin",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "polideportivo la paz",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "portales",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "porton de la hacienda",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "pueblito patojo",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "puelenje bajo",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "quintas del bosque",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "rancho de lucho",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "recuerdo",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "reservas de la hacienda",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "rincon del rio",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "rio vista",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "san eduardo primera etapa",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "san miguel del rio",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "santiago de cali",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "santo domingo",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "siloe",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "transito",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "universidad antonio narino",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "urapanes de catay",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "urbanizacion cruz roja",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "urbanizacion la playa",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "urbanizacion la virginia",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "urbanizacion los laureles",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "urbanizacion yanaconas",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "urbaser los faroles",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "uvo",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "valladolid",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "vallerrobledo reservado",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "variante sur los cristales",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "vereda pomona",
+    "count": 3,
+    "oldStrong": true
+  },
+  {
+    "query": "villa del viento etapa 03",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "villa jordan",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "vivento campobello",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "yanaconas frente al letrero urbanizacion la violeta",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "zona rosa",
+    "count": 3,
+    "oldStrong": false
+  },
+  {
+    "query": "zuldemaida",
+    "count": 3,
+    "oldStrong": true
+  }
+]

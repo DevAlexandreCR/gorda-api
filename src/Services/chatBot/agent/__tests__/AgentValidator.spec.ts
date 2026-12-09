@@ -6,10 +6,10 @@ function baseFacts(overrides: Partial<AgentValidationFacts> = {}): AgentValidati
   return {
     toolPlaceIds: [],
     pendingCandidateIds: [],
-    hasLocationThisTurn: false,
-    hasPendingPin: false,
     clientExists: false,
+    clientNameIsPlaceholder: false,
     placeConfirmed: false,
+    serviceExists: false,
     sessionStatus: 'BOOKING',
     activeServiceStatus: null,
     ...overrides,
@@ -65,34 +65,22 @@ describe('validateAgentActions', () => {
         },
       ])
     })
-  })
 
-  describe('set_place_from_location', () => {
-    it('accepts when the merged turn carries a GPS location', () => {
-      const action: AgentAction = {
-        type: 'set_place_from_location',
-        reference: 'frente a la panadería',
-      }
-      const result = validateAgentActions([action], baseFacts({ hasLocationThisTurn: true }))
-
-      expect(result).toEqual({ accepted: [action], rejected: [] })
-    })
-
-    it('accepts when there is no location this turn but a pin is pending from a previous turn', () => {
-      const action: AgentAction = { type: 'set_place_from_location', reference: 'casa verde' }
-      const result = validateAgentActions([action], baseFacts({ hasPendingPin: true }))
-
-      expect(result).toEqual({ accepted: [action], rejected: [] })
-    })
-
-    it('rejects when there is neither a location this turn nor a pending pin', () => {
-      const action: AgentAction = { type: 'set_place_from_location', reference: 'casa verde' }
-      const result = validateAgentActions([action], baseFacts())
+    // chatbot-agent-conversation spec, "Action vocabulary and deterministic
+    // validation", scenario "Second creation rejected" / design D6.
+    it('rejects set_place once a service already exists, even with a valid placeId', () => {
+      const action: AgentAction = { type: 'set_place', placeId: 'p1' }
+      const result = validateAgentActions(
+        [action],
+        baseFacts({
+          toolPlaceIds: ['p1'],
+          serviceExists: true,
+          sessionStatus: 'REQUESTING_SERVICE',
+        })
+      )
 
       expect(result.accepted).toEqual([])
-      expect(result.rejected).toEqual([
-        { action: 'set_place_from_location("casa verde")', reason: expect.any(String) },
-      ])
+      expect(result.rejected).toEqual([{ action: 'set_place("p1")', reason: expect.any(String) }])
     })
   })
 
@@ -104,13 +92,42 @@ describe('validateAgentActions', () => {
       expect(result).toEqual({ accepted: [action], rejected: [] })
     })
 
-    it('rejects when a client already exists for the chat', () => {
+    it('rejects when a client already exists for the chat with a real name', () => {
       const action: AgentAction = { type: 'set_client_name', name: 'Ana' }
-      const result = validateAgentActions([action], baseFacts({ clientExists: true }))
+      const result = validateAgentActions(
+        [action],
+        baseFacts({ clientExists: true, clientNameIsPlaceholder: false })
+      )
 
       expect(result.accepted).toEqual([])
       expect(result.rejected).toEqual([
         { action: 'set_client_name("Ana")', reason: expect.any(String) },
+      ])
+    })
+
+    it('accepts when the client exists but the stored name is the placeholder (Name replaces the placeholder)', () => {
+      const action: AgentAction = { type: 'set_client_name', name: 'Carolina' }
+      const result = validateAgentActions(
+        [action],
+        baseFacts({ clientExists: true, clientNameIsPlaceholder: true })
+      )
+
+      expect(result).toEqual({ accepted: [action], rejected: [] })
+    })
+
+    it('rejects a second set_client_name once an earlier one in the same list replaced the placeholder', () => {
+      const actions: AgentAction[] = [
+        { type: 'set_client_name', name: 'Carolina' },
+        { type: 'set_client_name', name: 'Otro Nombre' },
+      ]
+      const result = validateAgentActions(
+        actions,
+        baseFacts({ clientExists: true, clientNameIsPlaceholder: true })
+      )
+
+      expect(result.accepted).toEqual([actions[0]])
+      expect(result.rejected).toEqual([
+        { action: 'set_client_name("Otro Nombre")', reason: expect.any(String) },
       ])
     })
   })
@@ -129,6 +146,25 @@ describe('validateAgentActions', () => {
     it('rejects when there is no client and no confirmed place', () => {
       const action: AgentAction = { type: 'create_service' }
       const result = validateAgentActions([action], baseFacts())
+
+      expect(result.accepted).toEqual([])
+      expect(result.rejected).toEqual([{ action: 'create_service', reason: expect.any(String) }])
+    })
+
+    // chatbot-agent-conversation spec, "Action vocabulary and deterministic
+    // validation", scenario "Second creation rejected" / design D6 ("After
+    // booking the agent cannot book").
+    it('rejects create_service while the session is REQUESTING_SERVICE (a service already exists), even with a client and a confirmed place', () => {
+      const action: AgentAction = { type: 'create_service' }
+      const result = validateAgentActions(
+        [action],
+        baseFacts({
+          clientExists: true,
+          placeConfirmed: true,
+          serviceExists: true,
+          sessionStatus: 'REQUESTING_SERVICE',
+        })
+      )
 
       expect(result.accepted).toEqual([])
       expect(result.rejected).toEqual([{ action: 'create_service', reason: expect.any(String) }])
@@ -214,8 +250,50 @@ describe('validateAgentActions', () => {
     })
   })
 
+  // chatbot-agent-conversation spec, "Late notes reach the driver" / design D6.
+  describe('add_service_note', () => {
+    it('accepts when an active service exists and the session is REQUESTING_SERVICE', () => {
+      const action: AgentAction = { type: 'add_service_note', text: 'es la casa verde' }
+      const result = validateAgentActions(
+        [action],
+        baseFacts({
+          sessionStatus: 'REQUESTING_SERVICE',
+          activeServiceStatus: 'REQUESTING_SERVICE',
+        })
+      )
+
+      expect(result).toEqual({ accepted: [action], rejected: [] })
+    })
+
+    it('accepts when an active service exists and the session is SERVICE_IN_PROGRESS', () => {
+      const action: AgentAction = { type: 'add_service_note', text: 'es la casa verde' }
+      const result = validateAgentActions(
+        [action],
+        baseFacts({
+          sessionStatus: 'SERVICE_IN_PROGRESS',
+          activeServiceStatus: 'SERVICE_IN_PROGRESS',
+        })
+      )
+
+      expect(result).toEqual({ accepted: [action], rejected: [] })
+    })
+
+    it('rejects when there is no active service', () => {
+      const action: AgentAction = { type: 'add_service_note', text: 'es la casa verde' }
+      const result = validateAgentActions(
+        [action],
+        baseFacts({ sessionStatus: 'BOOKING', activeServiceStatus: null })
+      )
+
+      expect(result.accepted).toEqual([])
+      expect(result.rejected).toEqual([
+        { action: 'add_service_note("es la casa verde")', reason: expect.any(String) },
+      ])
+    })
+  })
+
   describe('set_comment and escalate_support', () => {
-    it('are always valid', () => {
+    it('are valid while the session is in BOOKING with no service yet', () => {
       const actions: AgentAction[] = [
         { type: 'set_comment', text: 'casa verde puerta blanca' },
         { type: 'escalate_support' },
@@ -223,6 +301,29 @@ describe('validateAgentActions', () => {
       const result = validateAgentActions(actions, baseFacts())
 
       expect(result).toEqual({ accepted: actions, rejected: [] })
+    })
+
+    // design D6: set_comment, unlike escalate_support, requires the session to
+    // still be in BOOKING (chatbot-agent-conversation spec, "Action vocabulary
+    // and deterministic validation": "set_place, set_comment and create_service
+    // require the session to be in BOOKING with no service created yet").
+    it('rejects set_comment once a service already exists, but still allows escalate_support', () => {
+      const actions: AgentAction[] = [
+        { type: 'set_comment', text: 'casa verde puerta blanca' },
+        { type: 'escalate_support' },
+      ]
+      const result = validateAgentActions(
+        actions,
+        baseFacts({ serviceExists: true, sessionStatus: 'REQUESTING_SERVICE' })
+      )
+
+      expect(result.accepted).toEqual([{ type: 'escalate_support' }])
+      expect(result.rejected).toEqual([
+        {
+          action: 'set_comment("casa verde puerta blanca")',
+          reason: expect.any(String),
+        },
+      ])
     })
   })
 

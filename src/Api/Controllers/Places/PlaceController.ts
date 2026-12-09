@@ -46,6 +46,9 @@ controller.post('/', validateRequest(StorePlaceRequest), async (req: Request, re
       lng,
       cityId,
     })
+    // A new place must be searchable without waiting out the 5-minute
+    // catalog TTL (design D5, task 2.3).
+    Container.getPlaceSearchRepository().invalidate()
 
     return res.status(201).json({
       success: true,
@@ -149,6 +152,9 @@ controller.delete(
           data: {},
         })
       }
+      // A deleted place must drop out of search without waiting out the
+      // 5-minute catalog TTL (design D5, task 2.3).
+      Container.getPlaceSearchRepository().invalidate()
 
       return res.status(200).json({
         success: true,

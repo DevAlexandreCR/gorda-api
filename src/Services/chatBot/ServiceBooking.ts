@@ -10,6 +10,9 @@ import { MessagesEnum } from './MessagesEnum'
 import { PlaceInterface } from '../../Interfaces/PlaceInterface'
 import { ClientInterface } from '../../Interfaces/ClientInterface'
 import { ChatBotMessage } from '../../Types/ChatBotMessage'
+import { ServiceInterface } from '../../Interfaces/ServiceInterface'
+import { invalidateRebookTicket } from './serviceActions/RebookTicketStore'
+import { cleanDisplayName } from '../places/PlaceMatcher'
 
 export interface BookServiceParams {
   place: PlaceInterface
@@ -21,35 +24,53 @@ export interface BookServiceParams {
   sendMessage: (message: ChatBotMessage) => Promise<void>
 }
 
+export interface CreateServiceParams {
+  wpClientId: string
+  chatId: string
+  place: PlaceInterface
+  phone: string
+  name: string
+  comment?: string | null
+  // Invoked immediately before the write (design D3): the only gate point
+  // protecting the service-booking write itself. Callers with no turn to
+  // validate (fix F3: RebookService's session-less path) pass a no-op.
+  assertStillValid: () => Promise<void>
+}
+
 /**
- * Shared service-booking flow (design D3/D7, task 2.6): computes the
- * client's completed-services count, creates the service with the pickup
- * place/comment/client name+phone, gates the write behind the turn's
- * assertTurnStillValid check, and moves the session to REQUESTING_SERVICE.
- * Extracted from ResponseContract.createService so the legacy strategies
- * (until task 3.4 deletes them), the agent executor (task 2.7) and the
- * location assistant (task 3.3) share one implementation.
+ * Shared booking core (fix F3, design D3/D7, task 2.6): computes the client's
+ * completed-services count, normalizes the pickup place's city/country,
+ * creates the service, gates the write behind `assertStillValid`, and
+ * invalidates any live re-book ticket for this line/client (fix F2). Pure data
+ * creation — no session or send-path awareness; `bookService` below and
+ * `RebookService.rebookExpiredService` each wire the result into their own
+ * session/linking logic.
  */
-export async function bookService(session: Session, params: BookServiceParams): Promise<string> {
-  const { place, client, comment = null, sendMessage } = params
+export async function createService(params: CreateServiceParams): Promise<ServiceInterface> {
+  const { wpClientId, chatId, place, phone, name, comment = null, assertStillValid } = params
 
   const service = new Service()
-  service.wp_client_id = session.wp_client_id
-  service.client_id = ChatIdHelper.toCanonicalClientId(session.chat_id)
+  service.wp_client_id = wpClientId
+  service.client_id = ChatIdHelper.toCanonicalClientId(chatId)
   const cityId = place.cityId || 'popayan'
   service.start_loc = {
     ...place,
+    // Task 10.3 (design D5 "Display names"): this is the one write path
+    // every bot-created service goes through (bookService, RebookService's
+    // expiry re-book), so the pickup name is cleaned here even though its
+    // other callers (search candidates, PinPlaceResolver) already hand it a
+    // clean name.
+    name: cleanDisplayName(place.name),
     city: cityId,
     country: Store.getInstance().findCountryByCity(cityId),
   }
-  service.phone = client.phone
-  service.name = client.name
+  service.phone = phone
+  service.name = name
   if (comment) service.comment = comment
 
-  const canonicalClientId = service.client_id
   try {
     service.client_completed_services_count = await Container.getServiceHistoryRepository().count({
-      clientId: canonicalClientId,
+      clientId: service.client_id,
       status: 'terminated',
       excludeDriverOrigin: true,
     })
@@ -60,9 +81,35 @@ export async function bookService(session: Session, params: BookServiceParams): 
 
   // Turn gate (design D3): the only gate point protecting the
   // service-booking write itself.
-  await session.assertTurnStillValid()
+  await assertStillValid()
 
   const dbService = await ServiceRepository.create(service)
+  // Fix F2: a new service for this line/client supersedes any live re-book
+  // ticket left by a prior expiry (design D13) — see RebookTicketStore.invalidateRebookTicket.
+  invalidateRebookTicket(wpClientId, service.client_id)
+  return dbService
+}
+
+/**
+ * Shared service-booking flow (design D3/D7, task 2.6): delegates to
+ * `createService` above, then moves the session to REQUESTING_SERVICE.
+ * Extracted from ResponseContract.createService so the legacy strategies
+ * (until task 3.4 deletes them), the agent executor (task 2.7) and the
+ * location assistant (task 3.3) share one implementation.
+ */
+export async function bookService(session: Session, params: BookServiceParams): Promise<string> {
+  const { place, client, comment = null, sendMessage } = params
+
+  const dbService = await createService({
+    wpClientId: session.wp_client_id,
+    chatId: session.chat_id,
+    place,
+    phone: client.phone,
+    name: client.name,
+    comment,
+    assertStillValid: () => session.assertTurnStillValid(),
+  })
+
   session.service_id = dbService.id
   if (session.service_id) {
     await session
@@ -77,5 +124,5 @@ export async function bookService(session: Session, params: BookServiceParams): 
       })
   }
 
-  return Promise.resolve(service.id)
+  return Promise.resolve(dbService.id as string)
 }

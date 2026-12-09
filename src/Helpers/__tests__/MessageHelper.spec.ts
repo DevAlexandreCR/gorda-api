@@ -72,4 +72,24 @@ describe('MessageHelper.isCourtesyMessage', () => {
       expect(MessageHelper.isCourtesyMessage('')).toBe(false)
     })
   })
+
+  // Task 6.1 (design D7): acknowledgments such as "me avisas" and "quedo atento", plus
+  // "muchas gracias" (the literal "Courtesy after a finished service" scenario example).
+  describe('acknowledgment terms (task 6.1)', () => {
+    it('"Muchas gracias" is pure courtesy', () => {
+      expect(MessageHelper.isCourtesyMessage('Muchas gracias')).toBe(true)
+    })
+
+    it('"ok me avisas" is pure courtesy', () => {
+      expect(MessageHelper.isCourtesyMessage('ok me avisas')).toBe(true)
+    })
+
+    it('"quedo atento" is pure courtesy', () => {
+      expect(MessageHelper.isCourtesyMessage('quedo atento')).toBe(true)
+    })
+
+    it('a real question containing "me avisas" is NOT courtesy', () => {
+      expect(MessageHelper.isCourtesyMessage('me avisas cuando llegue?')).toBe(false)
+    })
+  })
 })

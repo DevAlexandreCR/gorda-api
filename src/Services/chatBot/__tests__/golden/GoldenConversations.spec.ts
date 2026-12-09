@@ -46,17 +46,27 @@ const wpClientsFixture: Record<
 // Mutable fixtures the Store/repository mocks below read from — set per test.
 const storeState: {
   client: { id: string; name: string; phone: string; photoUrl: string } | null
+  // Design D5 (`chatbot-place-resolution` spec, task 2.3/2.4):
+  // Store.findPlacesWithSuggestions returns `{ candidates, hasStrongCandidate,
+  // reference, notAPlace }` — a single-element `candidates` for a strong
+  // candidate, replacing the old separate `place`/`suggestions` fields.
   findPlacesResult: {
-    place: Record<string, unknown> | null
-    suggestions: Array<{ id: string; name: string }>
+    candidates: Array<Record<string, unknown> & { id: string; name: string }>
     hasStrongCandidate: boolean
+    reference: string
+    notAPlace: boolean
   }
   placesById: Record<string, Record<string, unknown>>
   service: Record<string, unknown> | null
   serviceMissing: boolean
 } = {
   client: null,
-  findPlacesResult: { place: null, suggestions: [], hasStrongCandidate: false },
+  findPlacesResult: {
+    candidates: [],
+    hasStrongCandidate: false,
+    reference: '',
+    notAPlace: false,
+  },
   placesById: {},
   service: null,
   serviceMissing: true,
@@ -98,6 +108,10 @@ jest.mock('../../../store/Store', () => ({
 const mockPlaceRepoFindById = jest.fn(async (id: string) => storeState.placesById[id] ?? null)
 const mockHistoryCount = jest.fn(async () => 0)
 const mockHistoryListPage = jest.fn(async () => [])
+// PinPlaceResolver's catalog source (task 5.3, design D3): empty by default so a pin
+// with no nearby place resolves to the generic "Ubicación compartida" fallback,
+// independent of PIN_NEAR_METERS/PIN_FAR_METERS.
+const mockGetCatalog = jest.fn(async () => [] as Array<Record<string, unknown>>)
 
 jest.mock('../../../../Container/Container', () => ({
   __esModule: true,
@@ -107,6 +121,7 @@ jest.mock('../../../../Container/Container', () => ({
       count: mockHistoryCount,
       listPage: mockHistoryListPage,
     })),
+    getPlaceSearchRepository: jest.fn(() => ({ getCatalog: mockGetCatalog })),
   },
 }))
 
@@ -121,6 +136,10 @@ const mockServiceRepoCreate = jest.fn(async (...args: unknown[]) => {
   return { ...service, id: 'service-1' }
 })
 const mockServiceRepoUpdateStatus = jest.fn(async (..._args: unknown[]) => undefined)
+// Task 5.5: AgentExecutor now calls ServiceRepository.appendComment for
+// add_service_note. No golden scenario below emits that action yet, so this is
+// mocked defensively only (no accidental real DB/RTDB call possible).
+const mockServiceRepoAppendComment = jest.fn(async (..._args: unknown[]) => true)
 
 // Flat singleton mocks (ServiceRepository/SessionRepository are `export default new X()`):
 // no `__esModule: true` needed since the factory return is not nested under `default`
@@ -129,6 +148,16 @@ jest.mock('../../../../Repositories/ServiceRepository', () => ({
   findServiceById: (...args: unknown[]) => mockFindServiceById(...args),
   create: (...args: unknown[]) => mockServiceRepoCreate(...args),
   updateStatus: (...args: unknown[]) => mockServiceRepoUpdateStatus(...args),
+  appendComment: (...args: unknown[]) => mockServiceRepoAppendComment(...args),
+  // Fix F4: cancelService now goes through this conditional update instead of
+  // Service.cancel()/updateStatus directly. These golden scenarios never exercise
+  // the terminal-status guard itself (ServiceRepository.spec.ts covers that), so
+  // this test double just mirrors the pre-fix unconditional write through the same
+  // mockServiceRepoUpdateStatus spy the cancel scenario already asserts against.
+  cancelIfActive: async (serviceId: string) => {
+    await mockServiceRepoUpdateStatus(serviceId, 'canceled')
+    return true
+  },
 }))
 
 const mockSessionRepoAddMsg = jest.fn(async (..._args: unknown[]) => undefined)
@@ -168,6 +197,7 @@ import { AgentAction, AgentOutput } from '../../agent/AgentPrompt'
 import { OpenAIResponsesResult } from '../../agent/OpenAIResponsesClient'
 import { MessagesEnum } from '../../MessagesEnum'
 import MessageHelper from '../../../../Helpers/MessageHelper'
+import { DiscardedTurnError } from '../../turns/DiscardedTurnError'
 
 // ---- Session / message builders -------------------------------------------------
 
@@ -268,13 +298,10 @@ function functionCallsResult(
 
 const setClientName = (name: string): AgentAction => ({ type: 'set_client_name', name })
 const setPlace = (placeId: string): AgentAction => ({ type: 'set_place', placeId })
-const setPlaceFromLocation = (reference: string): AgentAction => ({
-  type: 'set_place_from_location',
-  reference,
-})
 const setComment = (text: string): AgentAction => ({ type: 'set_comment', text })
 const createServiceAction = (): AgentAction => ({ type: 'create_service' })
 const escalateSupport = (): AgentAction => ({ type: 'escalate_support' })
+const cancelServiceAction = (): AgentAction => ({ type: 'cancel_service' })
 
 // Reads the developer-role JSON context item off one createResponse call's `input`
 // (design D2: history items, one developer item with the JSON context, then the
@@ -293,7 +320,12 @@ beforeEach(() => {
   mockCreateResponse.mockReset()
 
   storeState.client = null
-  storeState.findPlacesResult = { place: null, suggestions: [], hasStrongCandidate: false }
+  storeState.findPlacesResult = {
+    candidates: [],
+    hasStrongCandidate: false,
+    reference: '',
+    notAPlace: false,
+  }
   storeState.placesById = {}
   storeState.service = null
   storeState.serviceMissing = true
@@ -307,17 +339,20 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     const session = buildSession()
 
     storeState.findPlacesResult = {
-      place: {
-        id: 'place-1',
-        name: 'Campanario',
-        lat: 2.44,
-        lng: -76.6,
-        location: null,
-        cityId: 'popayan',
-        score: 0.95,
-      },
-      suggestions: [],
+      candidates: [
+        {
+          id: 'place-1',
+          name: 'Campanario',
+          lat: 2.44,
+          lng: -76.6,
+          location: null,
+          cityId: 'popayan',
+          score: 0.95,
+        },
+      ],
       hasStrongCandidate: true,
+      reference: '',
+      notAPlace: false,
     }
     storeState.placesById['place-1'] = {
       id: 'place-1',
@@ -370,12 +405,13 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     const session = buildSession()
 
     storeState.findPlacesResult = {
-      place: null,
-      suggestions: [
+      candidates: [
         { id: 'p1', name: 'Torres de Cataluña' },
         { id: 'p2', name: 'Torres del Virrey' },
       ],
       hasStrongCandidate: false,
+      reference: '',
+      notAPlace: false,
     }
     storeState.placesById['p1'] = {
       id: 'p1',
@@ -416,9 +452,20 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     expect(mockFindPlacesWithSuggestions).toHaveBeenCalledTimes(1) // no second search
     expect(session.place).toMatchObject({ id: 'p1', name: 'Torres de Cataluña' })
     expect(session.state.pending_candidates).toEqual([])
-    expect(session.sendMessage).toHaveBeenCalledTimes(2)
-    expect(session.sendMessage.mock.calls[1][0].message).toBe('Perfecto, Torres de Cataluña.')
-    expect(session.status).toBe('BOOKING')
+
+    // Design D1 (task 5.2, "the backend books; the model only proposes"): once the
+    // place is confirmed with no service yet and no escalation, AgentExecutor books
+    // automatically and suppresses the reply — the model's "Perfecto, Torres de
+    // Cataluña." text never reaches the customer, only the SERVICE_CREATED catalog
+    // message (sent by the RTDB-driven path, out of this turn's scope) confirms, same
+    // as scenario 1's single-turn booking. `session.sendMessage` therefore still
+    // shows only the one call from the first turn's candidate list.
+    expect(session.sendMessage).toHaveBeenCalledTimes(1)
+    expect(mockServiceRepoCreate).toHaveBeenCalledTimes(1)
+    const createdService = mockServiceRepoCreate.mock.calls[0][0] as any
+    expect(createdService.start_loc).toMatchObject({ id: 'p1', name: 'Torres de Cataluña' })
+    expect(session.status).toBe('REQUESTING_SERVICE')
+    expect(session.service_id).toBe('service-1')
   })
 
   it('2b) stale pending candidates: a non-matching answer triggers a fresh search (design D5)', async () => {
@@ -435,9 +482,10 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     })
 
     storeState.findPlacesResult = {
-      place: null,
-      suggestions: [{ id: 'tr1', name: 'El Tizón Rojo' }],
+      candidates: [{ id: 'tr1', name: 'El Tizón Rojo' }],
       hasStrongCandidate: false,
+      reference: '',
+      notAPlace: false,
     }
 
     mockCreateResponse
@@ -464,48 +512,98 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     expect(session.status).toBe('BOOKING')
   })
 
-  it('3) GPS pin with a reference name: set_place_from_location with no search performed', async () => {
+  // Spec "GPS location fixes the place without search", scenario "Pin plus reference
+  // in one message" (design D3, task 5.3): TurnDispatcher.handleBookingPin resolves
+  // the place from the pin itself — through the shared PinBooking/PinPlaceResolver,
+  // with no place search — and pre-sets it before the agent runs. search_place stays
+  // withheld (toolsForTurn, a location this turn), so the only meaningful action left
+  // is set_comment, storing the reference; D1's automatic booking (task 5.2) then
+  // books in the same turn, same as scenario 1's single-turn booking.
+  it('3) GPS pin plus reference: the place comes from the pin, the reference becomes the comment, and the service books automatically', async () => {
     const session = buildSession()
 
-    mockCreateResponse.mockResolvedValueOnce(
-      finalResult('Perfecto, ahí te recogemos.', [setPlaceFromLocation('frente a la panadería')])
-    )
+    mockCreateResponse.mockResolvedValueOnce(finalResult('', [setComment('frente a la panadería')]))
 
     await turn(session, locationMessage('msg-1', 2.44, -76.6, 'frente a la panadería'))
 
     expect(mockFindPlacesWithSuggestions).not.toHaveBeenCalled()
-    expect(session.place).toMatchObject({ name: 'frente a la panadería', lat: 2.44, lng: -76.6 })
-    expect(session.sendMessage).toHaveBeenCalledTimes(1)
-    expect(session.sendMessage.mock.calls[0][0].message).toBe('Perfecto, ahí te recogemos.')
-    expect(session.status).toBe('BOOKING')
+    expect(session.place).toMatchObject({
+      name: 'Ubicación compartida',
+      lat: 2.44,
+      lng: -76.6,
+    })
+    expect(session.state.comment).toBe('frente a la panadería')
+
+    // D1 auto-booking (task 5.2): the place is confirmed and no service exists yet, so
+    // the backend books automatically and suppresses the reply — only the
+    // SERVICE_CREATED catalog message (out of this turn's scope) confirms.
+    expect(session.sendMessage).not.toHaveBeenCalled()
+    expect(mockServiceRepoCreate).toHaveBeenCalledTimes(1)
+    const createdService = mockServiceRepoCreate.mock.calls[0][0] as any
+    expect(createdService.comment).toBe('frente a la panadería')
+    expect(createdService.start_loc).toMatchObject({ name: 'Ubicación compartida' })
+    expect(session.status).toBe('REQUESTING_SERVICE')
+    expect(session.service_id).toBe('service-1')
   })
 
-  it('4) GPS pin without a name: the agent asks, the pin is stored pending, and the next text completes the place', async () => {
+  // Spec "GPS location fixes the place without search", scenario "Pin without a
+  // name": a pin with no other text never reaches the agent at all — TurnDispatcher
+  // books it directly through the shared PinBooking.
+  it('3b) GPS pin without a name: books at once with no model call', async () => {
     const session = buildSession()
 
-    mockCreateResponse.mockResolvedValueOnce(
-      finalResult('¿Cómo se llama el lugar donde estás?', [])
-    )
+    await turn(session, locationMessage('msg-1', 2.44, -76.6))
 
-    await turn(session, locationMessage('msg-1', 2.5, -76.61, ''))
-
+    expect(mockCreateResponse).not.toHaveBeenCalled()
     expect(mockFindPlacesWithSuggestions).not.toHaveBeenCalled()
+    expect(session.place).toMatchObject({ name: 'Ubicación compartida', lat: 2.44, lng: -76.6 })
+    expect(session.sendMessage).not.toHaveBeenCalled()
+    expect(mockServiceRepoCreate).toHaveBeenCalledTimes(1)
+    expect(session.status).toBe('REQUESTING_SERVICE')
+    expect(session.service_id).toBe('service-1')
+  })
+
+  // The existing coverage check is preserved (design D3): a pin outside the covered
+  // city ends the session with NON_COVERED_AREA, whether or not it carries text, and
+  // the agent never runs.
+  it('3c) GPS pin outside the covered city: NON_COVERED_AREA is sent, the session completes, no booking and no model call', async () => {
+    mockFindCityById.mockReturnValueOnce(undefined)
+    const session = buildSession()
+
+    await turn(session, locationMessage('msg-1', 2.44, -76.6, 'frente a la panadería'))
+
+    expect(mockCreateResponse).not.toHaveBeenCalled()
     expect(session.place).toBeNull()
+    expect(mockServiceRepoCreate).not.toHaveBeenCalled()
+    expect(session.sendMessage).toHaveBeenCalledTimes(1)
+    expect(session.sendMessage.mock.calls[0][0].id).toBe(MessagesEnum.NON_COVERED_AREA)
+    expect(session.status).toBe('COMPLETED')
+  })
+
+  // chatbot-session-state spec, "Session persisted with a pending pin" (design D4,
+  // task 5.1): a state document saved before this change may still carry a
+  // `pending_pin`. Loading it must not error, and — since the agent no longer has any
+  // action or fact tied to it — a later plain-text turn must treat that text as
+  // ordinary conversation, never as a reference resolving the stale pin.
+  it('a session loaded with a legacy pending pin loads normally and the next turn does not treat the text as a reference for it', async () => {
+    const session = buildSession({
+      state: {
+        comment: null,
+        pending_candidates: [],
+        pending_pin: { lat: 2.5, lng: -76.61 },
+        awaiting: null,
+      },
+    })
+
+    mockCreateResponse.mockResolvedValueOnce(finalResult('¿En qué lugar te recogemos?', []))
+
+    await turn(session, textMessage('msg-1', 'frente a la tienda'))
+
+    expect(session.place).toBeNull()
+    // The legacy field is simply never read or cleared by the agent turn.
     expect(session.state.pending_pin).toEqual({ lat: 2.5, lng: -76.61 })
     expect(session.sendMessage).toHaveBeenCalledTimes(1)
-    expect(session.sendMessage.mock.calls[0][0].message).toBe(
-      '¿Cómo se llama el lugar donde estás?'
-    )
-
-    mockCreateResponse.mockResolvedValueOnce(
-      finalResult('Listo, ahí te recogemos.', [setPlaceFromLocation('frente a la tienda')])
-    )
-
-    await turn(session, textMessage('msg-2', 'frente a la tienda'))
-
-    expect(session.place).toMatchObject({ name: 'frente a la tienda', lat: 2.5, lng: -76.61 })
-    expect(session.state.pending_pin).toBeNull()
-    expect(session.sendMessage).toHaveBeenCalledTimes(2)
+    expect(session.sendMessage.mock.calls[0][0].message).toBe('¿En qué lugar te recogemos?')
     expect(session.status).toBe('BOOKING')
   })
 
@@ -687,6 +785,210 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
       'Tu vehículo tiene placa 123, color Rojo.'
     )
     expect(onSession.status).toBe('SERVICE_IN_PROGRESS')
+  })
+
+  // chatbot-agent-conversation spec, "Bounded place-search tool calling", scenario
+  // "Not offered once a service exists" / design D6 ("After booking the agent
+  // cannot book"): toolsForTurn withholds search_place once the session has left
+  // BOOKING, so a place-shaped utterance in REQUESTING_SERVICE never triggers a
+  // search or a candidate list.
+  it('9) no place search runs and no candidate list is sent once a service exists', async () => {
+    const session = buildSession({
+      status: 'REQUESTING_SERVICE',
+      service_id: 'service-1',
+      place: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+    })
+    storeState.client = { id: 'client-1', name: 'Ana', phone: '+573001234567', photoUrl: '' }
+    storeState.service = {
+      id: 'service-1',
+      status: 'pending',
+      driver_id: null,
+      vehicle: null,
+      created_at: Math.floor(Date.now() / 1000) - 60,
+      metadata: {},
+      client_id: '573001234567',
+      wp_client_id: 'wp-1',
+      start_loc: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+      end_loc: null,
+      phone: '+573001234567',
+      name: 'Ana',
+      comment: null,
+      amount: null,
+    }
+    storeState.serviceMissing = false
+
+    mockCreateResponse.mockResolvedValueOnce(
+      finalResult('Tu servicio ya está en camino, ya casi llega tu conductor.', [])
+    )
+
+    await turn(session, textMessage('msg-1', 'estoy por la sabrosura'))
+
+    expect(mockFindPlacesWithSuggestions).not.toHaveBeenCalled()
+
+    const request = mockCreateResponse.mock.calls[0][0] as { tools: unknown[] }
+    expect(request.tools).toEqual([])
+
+    expect(session.sendMessage).toHaveBeenCalledTimes(1)
+    expect(session.sendMessage.mock.calls[0][0].interactive).toBeNull()
+    expect(session.status).toBe('REQUESTING_SERVICE')
+  })
+
+  // chatbot-agent-conversation spec, "Action vocabulary and deterministic
+  // validation", scenario "Second creation rejected" / design D6: create_service
+  // (and set_place) are rejected once a service already exists, so the
+  // regeneration still cannot create a second one.
+  it('10) second creation rejected: create_service in REQUESTING_SERVICE is rejected and no second service is created', async () => {
+    const session = buildSession({
+      status: 'REQUESTING_SERVICE',
+      service_id: 'service-1',
+      place: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+    })
+    storeState.client = { id: 'client-1', name: 'Ana', phone: '+573001234567', photoUrl: '' }
+    storeState.service = {
+      id: 'service-1',
+      status: 'pending',
+      driver_id: null,
+      vehicle: null,
+      created_at: Math.floor(Date.now() / 1000) - 60,
+      metadata: {},
+      client_id: '573001234567',
+      wp_client_id: 'wp-1',
+      start_loc: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+      end_loc: null,
+      phone: '+573001234567',
+      name: 'Ana',
+      comment: null,
+      amount: null,
+    }
+    storeState.serviceMissing = false
+
+    mockCreateResponse
+      .mockResolvedValueOnce(finalResult('¡Listo, ya pedí otro taxi!', [createServiceAction()]))
+      .mockResolvedValueOnce(finalResult('Tu servicio ya está en camino.', []))
+
+    await turn(session, textMessage('msg-1', 'pide otro taxi ya'))
+
+    expect(mockCreateResponse).toHaveBeenCalledTimes(2)
+    expect(mockServiceRepoCreate).not.toHaveBeenCalled()
+    expect(session.sendMessage).toHaveBeenCalledTimes(1)
+    expect(session.sendMessage.mock.calls[0][0].message).toBe('Tu servicio ya está en camino.')
+    expect(session.status).toBe('REQUESTING_SERVICE')
+  })
+
+  // chatbot-agent-conversation spec, "Cancel and insist turns speak only through the
+  // catalog", scenario "Free-text cancel" / design D8, D13 (task 5.6): the agent's own
+  // cancel_service action (not the deterministic classifier, which never matches this
+  // phrasing — design D9 requires a form of "cancelar") runs cancelService for real
+  // here, completing the session mid-turn. Before this task's fix, the turn would then
+  // still attempt to send the model's reply, which hits session.assertTurnStillValid
+  // and throws DiscardedTurnError('completed') (design D8 context) — reproduced below
+  // by giving the session mock the real class's completed-check semantics instead of
+  // the suite's usual always-resolve stub, so this test fails if that regression comes
+  // back.
+  it('11) free-text cancel ends the session cleanly: no send, the turn completes normally, and exactly one agent_turn log line', async () => {
+    const session = buildSession({
+      status: 'REQUESTING_SERVICE',
+      service_id: 'service-1',
+      place: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+    })
+    session.assertTurnStillValid = jest.fn(async () => {
+      if (session.status === 'COMPLETED') {
+        throw new DiscardedTurnError('completed')
+      }
+    })
+    storeState.client = { id: 'client-1', name: 'Ana', phone: '+573001234567', photoUrl: '' }
+    storeState.service = {
+      id: 'service-1',
+      status: 'pending',
+      driver_id: null,
+      vehicle: null,
+      created_at: Math.floor(Date.now() / 1000) - 60,
+      metadata: {},
+      client_id: '573001234567',
+      wp_client_id: 'wp-1',
+      start_loc: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+      end_loc: null,
+      phone: '+573001234567',
+      name: 'Ana',
+      comment: null,
+      amount: null,
+    }
+    storeState.serviceMissing = false
+
+    mockCreateResponse.mockResolvedValueOnce(
+      finalResult('ya no lo necesito, conseguí otro', [cancelServiceAction()])
+    )
+
+    const consoleLogSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+
+    await turn(session, textMessage('msg-1', 'ya no lo necesito, conseguí otro'))
+
+    // (a) no send: neither the agent's own reply nor anything else went out this turn
+    // (the CANCELED catalog message, sent by the RTDB-driven path, is out of scope).
+    expect(session.sendMessage).not.toHaveBeenCalled()
+
+    // (b) the service was actually canceled and the session completed.
+    expect(mockServiceRepoUpdateStatus).toHaveBeenCalledWith('service-1', 'canceled')
+    expect(session.status).toBe('COMPLETED')
+
+    // (c) the turn resolved normally (did not reject with DiscardedTurnError) — exactly
+    // what lets Session.processMessage mark the inbound batch processed instead of
+    // leaving it for a later turn to re-merge. Read the recorded calls BEFORE
+    // restoring: mockRestore() also clears mock.calls.
+    const agentTurnLogs = consoleLogSpy.mock.calls.filter(
+      (call) => JSON.parse(call[0] as string).event === 'agent_turn'
+    )
+    consoleLogSpy.mockRestore()
+
+    expect(agentTurnLogs).toHaveLength(1)
+    expect(JSON.parse(agentTurnLogs[0][0] as string)).toMatchObject({
+      event: 'agent_turn',
+      actions: ['cancel_service'],
+      fallback: false,
+      sessionEnded: true,
+    })
   })
 })
 

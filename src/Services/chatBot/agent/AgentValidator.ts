@@ -12,18 +12,19 @@ export interface AgentValidationFacts {
   toolPlaceIds: string[]
   // Place ids offered by a previous turn and still pending (session.state.pending_candidates).
   pendingCandidateIds: string[]
-  // Whether the merged message for this turn carries a GPS location.
-  hasLocationThisTurn: boolean
-  // Whether a pin from a previous turn is stored awaiting a reference name
-  // (session.state.pending_pin !== null). The spec's "Pin without a name"
-  // scenario resolves the pin on a later, text-only turn, so
-  // set_place_from_location must accept this case too, not only a location
-  // in the current turn (see project_agent_prompt_contract_task22 memory).
-  hasPendingPin: boolean
   // Whether a client already exists for this chat.
   clientExists: boolean
+  // Whether the existing client's stored name is the placeholder (design D2,
+  // ClientResolution.isPlaceholderClientName). Always false when clientExists
+  // is false. A placeholder client's name may still be replaced by
+  // set_client_name ("Name replaces the placeholder").
+  clientNameIsPlaceholder: boolean
   // Whether the session already has a confirmed place.
   placeConfirmed: boolean
+  // Whether a service already exists for this session (design D6, "After
+  // booking the agent cannot book"): true once the session has left BOOKING.
+  // set_place, set_comment and create_service all require this to be false.
+  serviceExists: boolean
   // Session status. The agent (and therefore the validator) only ever runs
   // in these three statuses; SUPPORT/COMPLETED turns never reach the agent.
   sessionStatus: AgentSessionStatus
@@ -48,10 +49,10 @@ function describeAction(action: AgentAction): string {
       return `set_client_name("${action.name}")`
     case 'set_place':
       return `set_place("${action.placeId}")`
-    case 'set_place_from_location':
-      return `set_place_from_location("${action.reference}")`
     case 'set_comment':
       return `set_comment("${action.text}")`
+    case 'add_service_note':
+      return `add_service_note("${action.text}")`
     case 'create_service':
     case 'cancel_service':
     case 'insist_service':
@@ -64,9 +65,12 @@ interface RunningPreconditions {
   // Whether a client exists by the time this action would run, accounting
   // for a set_client_name accepted earlier in the same action list.
   clientExists: boolean
+  // Whether the client's stored name is still the placeholder by the time
+  // this action would run; flips to false once a set_client_name earlier in
+  // the same action list is accepted (it then holds a real name).
+  clientNameIsPlaceholder: boolean
   // Whether the place is confirmed by the time this action would run,
-  // accounting for a set_place/set_place_from_location accepted earlier in
-  // the same action list.
+  // accounting for a set_place accepted earlier in the same action list.
   placeConfirmed: boolean
 }
 
@@ -84,6 +88,9 @@ function rejectionReason(
 ): string | null {
   switch (action.type) {
     case 'set_place': {
+      if (facts.serviceExists) {
+        return 'a service already exists for this session; set_place is only allowed before booking'
+      }
       if (
         facts.toolPlaceIds.includes(action.placeId) ||
         facts.pendingCandidateIds.includes(action.placeId)
@@ -93,17 +100,15 @@ function rejectionReason(
       return `placeId "${action.placeId}" was not returned by search_place this turn and is not a pending candidate`
     }
 
-    case 'set_place_from_location': {
-      if (facts.hasLocationThisTurn || facts.hasPendingPin) return null
-      return 'no GPS location in this turn and no pending pin stored for this session'
-    }
-
     case 'set_client_name': {
-      if (!running.clientExists) return null
-      return 'a client already exists for this chat'
+      if (!running.clientExists || running.clientNameIsPlaceholder) return null
+      return 'the client already has a name other than the placeholder'
     }
 
     case 'create_service': {
+      if (facts.serviceExists) {
+        return 'a service already exists for this session'
+      }
       const missing: string[] = []
       if (!running.clientExists) missing.push('no client set')
       if (!running.placeConfirmed) missing.push('no confirmed place')
@@ -130,7 +135,24 @@ function rejectionReason(
       return null
     }
 
-    case 'set_comment':
+    case 'set_comment': {
+      if (facts.serviceExists) {
+        return 'a service already exists for this session; set_comment is only allowed before booking'
+      }
+      return null
+    }
+
+    // spec "Action vocabulary and deterministic validation": "add_service_note
+    // requires an active service" — the same notion of active service as
+    // cancel_service/insist_service (facts.activeServiceStatus), but with no
+    // further restriction on which of the two active statuses it is.
+    case 'add_service_note': {
+      if (facts.activeServiceStatus === null) {
+        return 'no active service to add a note to'
+      }
+      return null
+    }
+
     case 'escalate_support':
       return null
   }
@@ -153,6 +175,7 @@ export function validateAgentActions(
 
   const running: RunningPreconditions = {
     clientExists: facts.clientExists,
+    clientNameIsPlaceholder: facts.clientNameIsPlaceholder,
     placeConfirmed: facts.placeConfirmed,
   }
 
@@ -165,8 +188,11 @@ export function validateAgentActions(
 
     accepted.push(action)
 
-    if (action.type === 'set_client_name') running.clientExists = true
-    if (action.type === 'set_place' || action.type === 'set_place_from_location') {
+    if (action.type === 'set_client_name') {
+      running.clientExists = true
+      running.clientNameIsPlaceholder = false
+    }
+    if (action.type === 'set_place') {
       running.placeConfirmed = true
     }
   }

@@ -19,6 +19,13 @@ jest.mock('../../store/Store', () => ({
         description: '',
         interactive: null,
       }),
+      // Consumed by ActiveServiceResolver (task 7.2), invoked through the service-action
+      // step (task 7.4) whenever a message classifies as an action. Returns undefined by
+      // default (no registered WhatsApp client for this id, same as a fresh test
+      // instance never registering itself in the real Store singleton), which sends
+      // resolveActiveService straight to the ServiceRepository.findActiveServiceId
+      // fallback — mocked separately below.
+      getWhatsAppClient: jest.fn(),
     }),
   },
 }))
@@ -64,6 +71,9 @@ jest.mock('../../../Repositories/WpNotificationRepository', () => ({
     onNewService: jest.fn(),
     onServiceCanceled: jest.fn(),
     onServiceTerminated: jest.fn(),
+    // onNewService's own 2s-delayed send (fix F2's tests call the handler
+    // directly) reaches this on its success path.
+    deleteNotification: jest.fn(),
   },
 }))
 
@@ -73,6 +83,11 @@ jest.mock('../../../Repositories/ServiceRepository', () => ({
     // Returns a fresh unsubscribe spy per call (design D7), so tests can assert onReady
     // calls the previous registration's unsubscribe before registering a new one.
     onServiceChanged: jest.fn(() => jest.fn()),
+    // ActiveServiceResolver's RTDB fallback (task 7.2), reached through the
+    // service-action step (task 7.4) whenever the Store-registered WhatsApp client
+    // above has no session for the chat. Defaults to "no active service"; tests that
+    // exercise a session-less action override it per case.
+    findActiveServiceId: jest.fn().mockResolvedValue(null),
   },
 }))
 
@@ -120,8 +135,31 @@ jest.mock('../../../Repositories/MessageRepository', () => ({
   default: {
     findLatestOutbound: jest.fn(),
     addMessage: jest.fn().mockResolvedValue(undefined),
+    // Flips the inbound row's processed flag once the service-action step (task 7.4)
+    // executes a session-less action.
+    markProcessed: jest.fn().mockResolvedValue(undefined),
   },
 }))
+
+// Design D9/D13, task 7.4: the service-action step executes through cancelService/
+// insistService (task 7.2). Mocked here the same way TurnDispatcher.spec.ts mocks them,
+// so these tests assert only on the wiring (which id, which session, which send
+// function), not on cancelService/insistService's own RTDB-backed behavior (covered by
+// DeterministicHandlers.spec.ts).
+const cancelServiceMock = jest.fn().mockResolvedValue(undefined)
+// Fix (validator finding L1): insistService now reports whether the requeue
+// committed. Defaulting to `true` here keeps these wiring-only tests from
+// falling through to the real (unmocked) rebookExpiredService whenever INSIST
+// is dispatched with a bound service id.
+const insistServiceMock = jest.fn().mockResolvedValue(true)
+jest.mock('../../chatBot/deterministic/DeterministicHandlers', () => {
+  const actual = jest.requireActual('../../chatBot/deterministic/DeterministicHandlers')
+  return {
+    ...actual,
+    cancelService: (...args: unknown[]) => cancelServiceMock(...args),
+    insistService: (...args: unknown[]) => insistServiceMock(...args),
+  }
+})
 
 import * as Sentry from '@sentry/node'
 import { Worker } from 'bullmq'
@@ -136,10 +174,15 @@ import { WPClientInterface } from '../interfaces/WPClientInterface'
 import { OfficialClient } from '../services/Official/OfficialClient'
 import QueueService from '../../queue/QueueService'
 import { getConversationTurnQueueName } from '../../chatBot/turns/ConversationTurnQueue'
+import { MessagesEnum } from '../../chatBot/MessagesEnum'
 import Session from '../../../Models/Session'
 import ChatSessionRecord from '../../../Models/ChatSessionRecord'
 import WhatsappMessageRecord from '../../../Models/WhatsappMessageRecord'
 import MessageRepository from '../../../Repositories/MessageRepository'
+import {
+  recordRebookTicket,
+  consumeRebookTicket,
+} from '../../chatBot/serviceActions/RebookTicketStore'
 import WpNotificationRepository from '../../../Repositories/WpNotificationRepository'
 import ServiceRepository from '../../../Repositories/ServiceRepository'
 import SessionRepository from '../../../Repositories/SessionRepository'
@@ -311,12 +354,14 @@ describe('WhatsAppClient.isProcessableMsg gating on a wpNotifications-only line 
   })
 })
 
-// The courtesy filter (MessageHelper.isCourtesyMessage) must only gate the deterministic
-// `assistant` line (LocationAssistantFlow), never the agent-driven `chatBot` line, which
-// judges acknowledgment vs. new intent itself. A session is stubbed as already existing so
+// Once a session is active, the courtesy filter (MessageHelper.isCourtesyMessage) still
+// gates the deterministic `assistant` line (LocationAssistantFlow), but not the
+// agent-driven `chatBot` line: TurnDispatcher judges acknowledgment vs. new intent itself
+// mid-conversation (design D7). A session is stubbed as already existing so
 // isMessageTypeSupported passes TEXT through uniformly on both line kinds, isolating the
-// courtesy branch under test from the rest of isProcessableMsg's fallback logic.
-describe('WhatsAppClient.isProcessableMsg courtesy-filter scoping to the assistant line only', () => {
+// courtesy branch under test from the rest of isProcessableMsg's fallback logic. See the
+// "no session active" describe block below (task 6.2) for the chatBot-line courtesy gate.
+describe('WhatsAppClient.isProcessableMsg courtesy-filter scoping to the assistant line, with an active session', () => {
   const findSessionByChatId = jest.fn().mockReturnValue({ chat_id: '573001234567@c.us' })
 
   it('a pure-courtesy TEXT message is processable on a chatBot line', () => {
@@ -361,6 +406,43 @@ describe('WhatsAppClient.isProcessableMsg courtesy-filter scoping to the assista
       type: MessageTypes.TEXT,
       body: 'Necesito un taxi en el centro por favor',
     })
+
+    expect(whatsAppClient.isProcessableMsg(msg)).toBe(true)
+  })
+})
+
+// Task 6.2 (design D7, spec: chatbot-agent-conversation, "Courtesy after a finished
+// service"): on a `chatBot` line, the courtesy filter now also applies before any session
+// exists, so a stray "gracias" after a finished ride does not open a new session.
+// findSessionByChatId defaults to returning no session (buildClient's default). "Muchas
+// gracias" is the spec scenario's literal example, recognized as courtesy since task 6.1
+// extended MessageHelper's courtesy term list with it.
+describe('WhatsAppClient.isProcessableMsg courtesy filter on a chatBot line with no active session (task 6.2)', () => {
+  it.each(['Gracias', 'Muchas gracias'])(
+    '"%s" after a finished service is NOT processable (no session is opened)',
+    (body) => {
+      const { whatsAppClient, chatBot } = buildClient({ chatBot: true, assistant: false })
+      const msg = buildMsg({ type: MessageTypes.TEXT, body })
+
+      expect(whatsAppClient.isProcessableMsg(msg)).toBe(false)
+      expect(chatBot.findSessionByChatId).toHaveBeenCalledWith(msg.from)
+    }
+  )
+
+  it('"Hola" with no active session still starts a session (is processable)', () => {
+    const { whatsAppClient } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: 'Hola' })
+
+    expect(whatsAppClient.isProcessableMsg(msg)).toBe(true)
+  })
+
+  it('a pure-courtesy TEXT message IS still processable on a chatBot line once a session exists', () => {
+    const findSessionByChatId = jest.fn().mockReturnValue({ chat_id: '573001234567@c.us' })
+    const { whatsAppClient } = buildClient(
+      { chatBot: true, assistant: false },
+      { findSessionByChatId }
+    )
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: 'Gracias' })
 
     expect(whatsAppClient.isProcessableMsg(msg)).toBe(true)
   })
@@ -583,6 +665,201 @@ describe('WhatsAppClient.serviceChanged (design Decision 2, spec: wp-notificatio
 
     expect(client.sendMessage).toHaveBeenCalledTimes(1)
     expect(session.setNotification).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Design D13 (task 7.6): a canceled service with no chat session (customer cancel,
+// operator cancel, or expiry) is announced through this one new branch of
+// serviceChanged, on a line without wpNotifications, gated on CANCELED being enabled,
+// scoped to this line's own services, and deduplicated by service id. Spec
+// "Cancellation is announced only through the catalog".
+describe('WhatsAppClient.serviceChanged — sessionless CANCELED announcement (design D13, task 7.6)', () => {
+  function buildCanceledSnapshot(overrides: Record<string, unknown> = {}): DataSnapshot {
+    return {
+      key: 'svc-canceled-1',
+      val: () => ({
+        id: 'svc-canceled-1',
+        client_id: '573009998888@c.us',
+        status: 'canceled',
+        wp_client_id: 'wp-client-1',
+        ...overrides,
+      }),
+    } as unknown as DataSnapshot
+  }
+
+  beforeEach(() => {
+    ;(Store.getInstance().findMessageById as jest.Mock).mockReturnValue({
+      id: MessagesEnum.CANCELED,
+      name: MessagesEnum.CANCELED,
+      message: 'Tu servicio fue cancelado.',
+      enabled: true,
+      description: '',
+      interactive: null,
+    })
+  })
+
+  it('enabled, chatBot line without wpNotifications, no session: sends CANCELED exactly once', async () => {
+    const { whatsAppClient, client } = buildClient({
+      chatBot: true,
+      assistant: false,
+      wpNotifications: false,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('enabled, assistant line without wpNotifications, no session: sends CANCELED exactly once', async () => {
+    const { whatsAppClient, client } = buildClient({
+      chatBot: false,
+      assistant: true,
+      wpNotifications: false,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('disabled: the customer receives no message', async () => {
+    ;(Store.getInstance().findMessageById as jest.Mock).mockReturnValue({
+      id: MessagesEnum.CANCELED,
+      name: MessagesEnum.CANCELED,
+      message: 'Tu servicio fue cancelado.',
+      enabled: false,
+      description: '',
+      interactive: null,
+    })
+    const { whatsAppClient, client } = buildClient({
+      chatBot: true,
+      assistant: false,
+      wpNotifications: false,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).not.toHaveBeenCalled()
+  })
+
+  // Spec "Service without a session": on a wpNotifications line this branch sends
+  // nothing — the existing notification handler (serviceCanceled, outside this unit)
+  // already covers the no-session case for that line.
+  it('line with wpNotifications, no session: serviceChanged itself sends nothing', async () => {
+    const { whatsAppClient, client } = buildClient({
+      chatBot: true,
+      assistant: false,
+      wpNotifications: true,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('a canceled service belonging to a different line: sends nothing', async () => {
+    const { whatsAppClient, client } = buildClient({
+      id: 'wp-client-1',
+      chatBot: true,
+      assistant: false,
+      wpNotifications: false,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot({ wp_client_id: 'wp-client-other' }))
+
+    expect(client.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('deduplicates by service id: two change events for the same canceled service send exactly one CANCELED', async () => {
+    const { whatsAppClient, client } = buildClient({
+      chatBot: true,
+      assistant: false,
+      wpNotifications: false,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  // With a session, the pre-existing STATUS_CANCELED branch (guarded by
+  // session.notifications.completed) still applies, and the new sessionless branch
+  // must not run on top of it — exactly one CANCELED, not two.
+  it('a canceled service with a session still gets exactly one CANCELED', async () => {
+    const session = {
+      notifications: { assigned: false, arrived: false, completed: false } as Record<
+        string,
+        boolean
+      >,
+      setStatus: jest.fn().mockResolvedValue(undefined),
+      setNotification: jest.fn(async (kind: string) => {
+        session.notifications[kind] = true
+      }),
+    }
+    const findSessionByChatId = jest.fn().mockReturnValue(session)
+    const { whatsAppClient, client } = buildClient(
+      { chatBot: true, assistant: false, wpNotifications: false },
+      { findSessionByChatId }
+    )
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+    expect(session.setStatus).toHaveBeenCalledWith(Session.STATUS_COMPLETED)
+  })
+})
+
+// Fix F2: this is the one WhatsAppClient service event that observes a new
+// service regardless of who created it (bot or operator/admin), so it is where
+// an operator/admin-created service invalidates a live re-book ticket for this
+// line/client — the booking-path invalidation in ServiceBooking.bookService
+// never runs for a service created outside the chatbot.
+describe('WhatsAppClient.onNewService invalidates a live re-book ticket (fix F2)', () => {
+  // onNewService schedules its own send 2s later (unrelated to the invalidation,
+  // which runs synchronously beforehand) — fake timers keep that scheduled
+  // callback from ever firing as a real OS timer past this describe block, so it
+  // can never reach for WpNotificationRepository.deleteNotification mid-suite.
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  function buildNewServiceSnapshot(overrides: Record<string, unknown> = {}): DataSnapshot {
+    return {
+      key: 'svc-new-1',
+      val: () => ({
+        client_id: '573005554444',
+        wp_client_id: 'wp-client-1',
+        driver_id: null,
+        ...overrides,
+      }),
+    } as unknown as DataSnapshot
+  }
+
+  it('drops a live ticket for this line/client before announcing the new service', async () => {
+    recordRebookTicket('wp-client-1', '573005554444', {
+      place: { id: 'p', name: 'Centro', lat: 0, lng: 0, location: null, cityId: 'popayan' },
+      comment: null,
+      name: 'Test User',
+      phone: '+573005554444',
+    })
+    const { whatsAppClient } = buildClient({ chatBot: true, assistant: false })
+
+    await whatsAppClient.onNewService(buildNewServiceSnapshot())
+
+    expect(consumeRebookTicket('wp-client-1', '573005554444')).toBeNull()
+  })
+
+  it('is a no-op when there is no ticket for this line/client', async () => {
+    const { whatsAppClient } = buildClient({ chatBot: true, assistant: false })
+
+    await expect(
+      whatsAppClient.onNewService(buildNewServiceSnapshot({ client_id: '573000000000' }))
+    ).resolves.not.toThrow()
   })
 })
 
@@ -1226,5 +1503,238 @@ describe('WhatsAppClient.onMessageReceived guards against a missing chatBot (cra
 
     logSpy.mockRestore()
     captureSpy.mockRestore()
+  })
+})
+
+// Design D9/D13 (task 7.4): button replies and text from a chat with no active session
+// are classified for a service action right after the inbound row is persisted, before
+// isProcessableMsg. Spec: chatbot-service-actions ("Service actions do not need a chat
+// session", "Clear cancel requests cancel the service", "Ambiguous cancel text asks
+// before canceling").
+describe('WhatsAppClient.onMessageReceived service-action step (design D9/D13, task 7.4)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue(null)
+    ;(MessageRepository.addMessage as jest.Mock).mockResolvedValue(undefined)
+    ;(MessageRepository.markProcessed as jest.Mock).mockResolvedValue(undefined)
+    ;(Store.getInstance().getChatById as jest.Mock).mockResolvedValue({ id: 'chat-1' })
+  })
+
+  function cancelButtonMsg(overrides: Partial<WpMessageInterface> = {}): WpMessageInterface {
+    return buildMsg({
+      type: MessageTypes.INTERACTIVE,
+      body: 'CANCEL',
+      interactiveReply: { type: 'button_reply', button_reply: { id: 'CANCEL', title: 'Cancelar' } },
+      ...overrides,
+    })
+  }
+
+  // Spec scenario "Operator-created service, cancel button": an assistant-line customer
+  // taps CANCEL on a service an operator created from the admin panel — no chat session
+  // exists for this customer at all, and none gets created to handle the tap.
+  it('assistant line, no session: CANCEL button cancels an operator-created service without creating a session', async () => {
+    ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue('svc-operator')
+    const { whatsAppClient, chatBot } = buildClient({ chatBot: false, assistant: true })
+    const msg = cancelButtonMsg()
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(ServiceRepository.findActiveServiceId).toHaveBeenCalledWith(
+      '573001234567',
+      'wp-client-1'
+    )
+    expect(cancelServiceMock).toHaveBeenCalledWith('svc-operator', undefined)
+    expect(chatBot.processMessage).not.toHaveBeenCalled()
+  })
+
+  // Spec scenario "No active service": nothing is executed, no session is created, no
+  // reply is sent.
+  it('assistant line, no session, no active service: "cancelar" has no visible effect and never creates a session', async () => {
+    const { whatsAppClient, client, chatBot } = buildClient({ chatBot: false, assistant: true })
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: 'cancelar' })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(client.sendMessage).not.toHaveBeenCalled()
+    expect(chatBot.processMessage).not.toHaveBeenCalled()
+  })
+
+  // Spec scenario "Line without a bot mode".
+  it('a line with neither chatBot nor assistant enabled: no service action runs', async () => {
+    const { whatsAppClient, chatBot } = buildClient({
+      chatBot: false,
+      assistant: false,
+      wpNotifications: true,
+    })
+    const msg = cancelButtonMsg()
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(chatBot.processMessage).not.toHaveBeenCalled()
+  })
+
+  // Spec scenario "Conjugated forms" + chatbot-session-state "Cancel text without a
+  // session": a clear cancel text on a chatBot line with no session cancels
+  // deterministically and never creates a session for it.
+  it('chatBot line, no session: a clear cancel text cancels and never creates a session', async () => {
+    ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue('svc-1')
+    const { whatsAppClient, chatBot } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: 'Cancélame el servicio' })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(cancelServiceMock).toHaveBeenCalledWith('svc-1', undefined)
+    expect(chatBot.processMessage).not.toHaveBeenCalled()
+  })
+
+  // Spec scenario "Question": ambiguous cancel text sends CONFIRM_CANCEL directly
+  // through WhatsAppClient.sendMessage (design D13), since there is no session to gate
+  // the send through.
+  it('chatBot line, no session: ambiguous cancel text sends CONFIRM_CANCEL through the raw client, never through a session', async () => {
+    ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue('svc-1')
+    // Fix F6: executeServiceAction only sends a message that really is the
+    // CONFIRM_CANCEL row — the file-level default findMessageById mock returns an
+    // unrelated id, so this test (unlike the "disabled" one below) must say so too.
+    ;(Store.getInstance().findMessageById as jest.Mock).mockReturnValueOnce({
+      id: MessagesEnum.CONFIRM_CANCEL,
+      name: MessagesEnum.CONFIRM_CANCEL,
+      message: '¿Deseas cancelar tu servicio?',
+      enabled: true,
+      description: '',
+      interactive: null,
+    })
+    const { whatsAppClient, client, chatBot } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: '¿Se puede cancelar todavía?' })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+    expect(chatBot.processMessage).not.toHaveBeenCalled()
+  })
+
+  // Design D13 (task 7.6): CONFIRM_CANCEL is sent through WhatsAppClient.sendMessage
+  // only when enabled — this is the same session-less gated-send path INSISTING uses.
+  it('chatBot line, no session: CONFIRM_CANCEL disabled sends nothing', async () => {
+    ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue('svc-1')
+    ;(Store.getInstance().findMessageById as jest.Mock).mockReturnValueOnce({
+      id: MessagesEnum.CONFIRM_CANCEL,
+      name: MessagesEnum.CONFIRM_CANCEL,
+      message: '¿Deseas cancelar tu servicio?',
+      enabled: false,
+      description: '',
+      interactive: null,
+    })
+    const { whatsAppClient, client, chatBot } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: '¿Se puede cancelar todavía?' })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(client.sendMessage).not.toHaveBeenCalled()
+    expect(chatBot.processMessage).not.toHaveBeenCalled()
+  })
+
+  // Design D13 (task 7.6): INSISTING is sent through the same session-less gated-send
+  // path (runServiceActionStep's sendMessage closure). insistService is mocked here, so
+  // this exercises only that closure's own enabled-gating, invoked directly below with
+  // the send function insistService was called with — not insistService's own
+  // conditional-on-requeue send (DeterministicHandlers.spec.ts covers that).
+  it('chatBot line, no session: the INSIST send closure gates on enabled, both ways', async () => {
+    ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue('svc-1')
+    const { whatsAppClient, client } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({
+      type: MessageTypes.INTERACTIVE,
+      body: 'INSIST',
+      interactiveReply: { type: 'button_reply', button_reply: { id: 'INSIST', title: 'Insistir' } },
+    })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(insistServiceMock).toHaveBeenCalledTimes(1)
+    expect(insistServiceMock.mock.calls[0][0]).toBe('svc-1')
+    expect(insistServiceMock.mock.calls[0][1]).toBeUndefined()
+    const sendFn = insistServiceMock.mock.calls[0][2] as (m: unknown) => Promise<void>
+
+    await sendFn({ enabled: false } as never)
+    expect(client.sendMessage).not.toHaveBeenCalled()
+
+    await sendFn({ enabled: true } as never)
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  // Fix F7, spec "Late continue re-creates an expired service" / scenario "Too late":
+  // an INSIST tap with no active service and no live re-book ticket must create
+  // nothing and be handled as an ordinary inbound message instead of being swallowed
+  // here. findActiveServiceId resolves null by this describe block's own beforeEach
+  // default, and no ticket was ever recorded for this chat id (RebookTicketStore is the
+  // real module in this file — see the onNewService describe block above). The message
+  // is marked processed only when the step actually handles it, so an unhandled tap must
+  // leave that to the ordinary path and let onMessageReceived reach isProcessableMsg
+  // instead of returning early.
+  it('chatBot line, no session, no active service and no live re-book ticket: INSIST creates nothing and the message continues to processing (spec "Too late")', async () => {
+    const { whatsAppClient } = buildClient({ chatBot: true, assistant: false })
+    const isProcessableSpy = jest.spyOn(whatsAppClient, 'isProcessableMsg')
+    const msg = buildMsg({
+      type: MessageTypes.INTERACTIVE,
+      body: 'INSIST',
+      interactiveReply: { type: 'button_reply', button_reply: { id: 'INSIST', title: 'Insistir' } },
+    })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(insistServiceMock).not.toHaveBeenCalled()
+    expect(MessageRepository.markProcessed).not.toHaveBeenCalled()
+    expect(isProcessableSpy).toHaveBeenCalledWith(msg)
+  })
+
+  // Orchestrator follow-up fix, spec scenario "No active service": an ambiguous cancel
+  // text with nothing booked must not ask "do you want to cancel?" either — nothing is
+  // sent, nothing is executed, and no session is created. findActiveServiceId resolves
+  // null by the describe block's own beforeEach default.
+  it('chatBot line, no session, no active service: ambiguous cancel text sends nothing', async () => {
+    const { whatsAppClient, client, chatBot } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: '¿se puede cancelar?' })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(client.sendMessage).not.toHaveBeenCalled()
+    expect(chatBot.processMessage).not.toHaveBeenCalled()
+  })
+
+  // The inbound row is marked processed directly (task 7.4): no session (and therefore
+  // no conversation turn) is ever created for a session-less action.
+  it('marks the inbound row processed for a session-less action', async () => {
+    ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue('svc-1')
+    const { whatsAppClient } = buildClient({
+      chatBot: true,
+      assistant: false,
+      service: WpClients.BAILEYS,
+    })
+    const msg = buildBaileysMsg({ id: 'wamid.cancel-1', type: MessageTypes.TEXT, body: 'cancelar' })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(MessageRepository.markProcessed).toHaveBeenCalledWith('wp-client-1', 'wamid.cancel-1')
+  })
+
+  // A session already exists: the service-action step steps aside (design D9) and the
+  // message flows through the ordinary pipeline instead, where TurnDispatcher classifies
+  // the merged turn (verified separately in TurnDispatcher.spec.ts).
+  it('a chat with an active session: the step does nothing here, the message still reaches ChatBot.processMessage', async () => {
+    const findSessionByChatId = jest.fn().mockReturnValue({ chat_id: '573001234567@c.us' })
+    const { whatsAppClient, chatBot } = buildClient(
+      { chatBot: true, assistant: false },
+      { findSessionByChatId }
+    )
+    const msg = cancelButtonMsg()
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(MessageRepository.markProcessed).not.toHaveBeenCalled()
+    expect(chatBot.processMessage).toHaveBeenCalledWith(msg)
   })
 })

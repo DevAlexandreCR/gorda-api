@@ -153,7 +153,6 @@ describe('buildAgentContext', () => {
       place: null,
       comment: null,
       pending_candidates: [],
-      pending_pin_awaiting_reference: false,
       is_first_reply: true,
     })
     expect(context.service).toBeNull()
@@ -194,6 +193,21 @@ describe('buildAgentContext', () => {
       driver_arrived: false,
     })
     expect(mockResolveDriverCurrentVehicle).not.toHaveBeenCalled()
+  })
+
+  // chatbot-agent-conversation spec, "Agent context contract" / "Placeholder name"
+  it('placeholder name: client carries a null name but its real completed-services count', async () => {
+    mockFindClientById.mockReturnValue({ ...mockClient, name: 'Usuario' })
+    mockHistoryCount.mockResolvedValue(3)
+    mockHistoryListPage.mockResolvedValue([])
+
+    const session = buildMockSession()
+    const current = textMsg('current', 100, false, 'hola')
+    session.messages.set(current.id, current)
+
+    const { context } = await buildAgentContext(session as any, current)
+
+    expect(context.client).toEqual({ name: null, completed_services: 3, recent_places: [] })
   })
 
   it('in-trip: SERVICE_IN_PROGRESS with plate, color and arrived flag known', async () => {
@@ -286,13 +300,11 @@ describe('buildAgentContext', () => {
     expect(context.service?.vehicle_color).toBe('Rojo')
   })
 
-  it('carries session.state pending candidates and pending-pin flag verbatim', async () => {
+  it('carries session.state pending candidates verbatim', async () => {
     mockFindClientById.mockReturnValue(undefined)
     const state: SessionState = {
       comment: 'casa verde',
       pending_candidates: [{ id: 'p1', name: 'Estación de Policía' }],
-      pending_pin: { lat: 2.4, lng: -76.6 },
-      awaiting: null,
     }
     const session = buildMockSession({ state })
     const current = textMsg('current', 100, false, 'hola')
@@ -302,7 +314,37 @@ describe('buildAgentContext', () => {
 
     expect(context.session.comment).toBe('casa verde')
     expect(context.session.pending_candidates).toEqual([{ id: 'p1', name: 'Estación de Policía' }])
-    expect(context.session.pending_pin_awaiting_reference).toBe(true)
+  })
+
+  // chatbot-session-state spec, "Session persisted with a pending pin" / design D4
+  // (task 5.1/8.1): a state document saved before this change may still carry a
+  // `pending_pin`/`awaiting` (e.g. restored on boot). Both fields are gone from
+  // `SessionState` as of task 8.1 — the cast below stands in for that legacy,
+  // on-disk JSON shape. The agent context contract has no field derived from
+  // either; the context builder must load and build normally, and the legacy
+  // value must not leak into the agent's facts under any key.
+  it('ignores a pending pin left over in session.state: no field in the context carries it', async () => {
+    mockFindClientById.mockReturnValue(undefined)
+    const state = {
+      comment: null,
+      pending_candidates: [],
+      pending_pin: { lat: 2.4, lng: -76.6 },
+      awaiting: null,
+    } as unknown as SessionState
+    const session = buildMockSession({ state })
+    const current = textMsg('current', 100, false, 'frente a la tienda')
+    session.messages.set(current.id, current)
+
+    const { context } = await buildAgentContext(session as any, current)
+
+    expect(context.session).toEqual({
+      status: 'BOOKING',
+      place: null,
+      comment: null,
+      pending_candidates: [],
+      is_first_reply: true,
+    })
+    expect(Object.keys(context.session)).not.toContain('pending_pin_awaiting_reference')
   })
 
   it('is_first_reply is true when the bounded history has no prior assistant message', async () => {
@@ -537,7 +579,6 @@ describe('buildAgentInput', () => {
         place: null,
         comment: null,
         pending_candidates: [],
-        pending_pin_awaiting_reference: false,
         is_first_reply: true,
       },
       service: null,
@@ -569,7 +610,6 @@ describe('buildAgentInput', () => {
         place: null,
         comment: null,
         pending_candidates: [],
-        pending_pin_awaiting_reference: false,
         is_first_reply: true,
       },
       service: null,

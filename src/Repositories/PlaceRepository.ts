@@ -4,6 +4,7 @@ import SequelizePlace from '../Models/Place'
 import City from '../Models/City'
 import Branch from '../Models/Branch'
 import Place from '../Models/Place'
+import { cleanDisplayName } from '../Services/places/PlaceMatcher'
 
 class PlaceRepository {
   private sequelize: Sequelize
@@ -80,7 +81,11 @@ class PlaceRepository {
 
     if (!place) return null
 
-    return place.get({ plain: true }) as PlaceInterface
+    const placeData = place.get({ plain: true }) as PlaceInterface
+    // Task 10.3: this place reaches the chatbot (AgentExecutor.applySetPlace
+    // sets it on the session for `set_place`), so its stray-space catalog
+    // name is cleaned here, same as the cached catalog load.
+    return { ...placeData, name: cleanDisplayName(placeData.name) }
   }
 
   async findByName(name: string, cityId?: string): Promise<PlaceInterface[]> {

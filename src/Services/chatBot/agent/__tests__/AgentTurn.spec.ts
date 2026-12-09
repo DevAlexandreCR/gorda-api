@@ -40,10 +40,8 @@ jest.mock('../AgentValidator', () => ({
 }))
 
 const mockExecuteAgentActions = jest.fn()
-const mockStorePendingPin = jest.fn()
 jest.mock('../AgentExecutor', () => ({
   executeAgentActions: (...args: unknown[]) => mockExecuteAgentActions(...args),
-  storePendingPin: (...args: unknown[]) => mockStorePendingPin(...args),
 }))
 
 // Real-executor mocks (used by exactly one test below, via jest.requireActual('../
@@ -124,7 +122,6 @@ function buildContext(overrides: Partial<AgentContext> = {}): AgentContext {
       place: null,
       comment: null,
       pending_candidates: [],
-      pending_pin_awaiting_reference: false,
       is_first_reply: false,
     },
     service: null,
@@ -262,6 +259,159 @@ describe('runAgentTurn (chatbot-agent-conversation, task 2.8)', () => {
     expect(mockSendGatedMessage).not.toHaveBeenCalled()
     expect(outcome.actions).toEqual(['create_service'])
     expect(outcome.fallback).toBe(false)
+  })
+
+  // design D1 / task 5.2: AgentExecutor's `autoBooked` flag is surfaced on the turn
+  // outcome and the `agent_turn` log line — AgentExecutor itself is mocked in this
+  // spec file, so this only proves AgentTurn passes the flag through unchanged.
+  it('autoBooked: passed through from the executor onto the outcome and the agent_turn log', async () => {
+    const session = buildSession()
+    const message = buildMessage()
+    const client = buildClient()
+    client.createResponse.mockResolvedValueOnce(
+      finalResult({
+        reply: '¿Qué servicio necesitas?',
+        actions: [{ type: 'set_place', placeId: 'p1' }],
+      })
+    )
+    mockValidateAgentActions.mockReturnValueOnce({
+      accepted: [{ type: 'set_place', placeId: 'p1' }],
+      rejected: [],
+    })
+    mockExecuteAgentActions.mockResolvedValueOnce({
+      executed: ['set_place'],
+      suppressReply: true,
+      autoBooked: true,
+    })
+
+    const outcome = await runAgentTurn(session as any, message, {
+      client: client as any,
+      model: 'gpt-test',
+    })
+
+    expect(mockSendGatedMessage).not.toHaveBeenCalled()
+    expect(outcome.autoBooked).toBe(true)
+
+    const agentTurnLogs = consoleLogSpy.mock.calls.filter(
+      (call) => JSON.parse(call[0] as string).event === 'agent_turn'
+    )
+    expect(agentTurnLogs).toHaveLength(1)
+    expect(JSON.parse(agentTurnLogs[0][0] as string)).toMatchObject({
+      event: 'agent_turn',
+      autoBooked: true,
+    })
+  })
+
+  // Confirms the field is omitted (not merely false) when the executor did not
+  // auto-book, matching the existing `escalated` convention on ExecutionResult and
+  // keeping the strict `toEqual` log assertions above (which list no `autoBooked`
+  // key) valid for every turn where nothing was booked.
+  it('autoBooked: omitted from the outcome and the log when the executor did not auto-book', async () => {
+    const session = buildSession()
+    const message = buildMessage()
+    const client = buildClient()
+    client.createResponse.mockResolvedValueOnce(
+      finalResult({ reply: 'Claro', actions: [{ type: 'set_comment', text: 'x' }] })
+    )
+    mockValidateAgentActions.mockReturnValueOnce({
+      accepted: [{ type: 'set_comment', text: 'x' }],
+      rejected: [],
+    })
+    mockExecuteAgentActions.mockResolvedValueOnce({
+      executed: ['set_comment'],
+      suppressReply: false,
+    })
+
+    const outcome = await runAgentTurn(session as any, message, {
+      client: client as any,
+      model: 'gpt-test',
+    })
+
+    expect(outcome.autoBooked).toBeUndefined()
+    expect('autoBooked' in outcome).toBe(false)
+
+    const agentTurnLogs = consoleLogSpy.mock.calls.filter(
+      (call) => JSON.parse(call[0] as string).event === 'agent_turn'
+    )
+    expect('autoBooked' in JSON.parse(agentTurnLogs[0][0] as string)).toBe(false)
+  })
+
+  // design D8 / task 5.6: cancel_service/insist_service speak only through the
+  // catalog (CANCELED/INSISTING, design D13) — the executor (mocked here) suppresses
+  // the model's own reply and, for cancel_service, reports sessionEnded. This is the
+  // fix for the retired silent-failure bug: previously the reply would still be sent
+  // here, hitting session.assertTurnStillValid downstream and throwing
+  // DiscardedTurnError('completed') once cancelService had already moved the session
+  // to COMPLETED — dropping the reply, leaving the inbound batch unprocessed and
+  // skipping the agent_turn log. Asserting no send at all, the turn resolving
+  // normally (not rejecting), and exactly one agent_turn log line together is what
+  // proves Session.processMessage would mark the batch processed instead.
+  it('cancel_service: no send at all, the turn resolves normally, and exactly one agent_turn log line carries sessionEnded', async () => {
+    const session = buildSession()
+    const message = buildMessage()
+    const client = buildClient()
+    client.createResponse.mockResolvedValueOnce(
+      finalResult({
+        reply: 'ya no lo necesito, conseguí otro',
+        actions: [{ type: 'cancel_service' }],
+      })
+    )
+    mockValidateAgentActions.mockReturnValueOnce({
+      accepted: [{ type: 'cancel_service' }],
+      rejected: [],
+    })
+    mockExecuteAgentActions.mockResolvedValueOnce({
+      executed: ['cancel_service'],
+      suppressReply: true,
+      sessionEnded: true,
+    })
+
+    const outcome = await runAgentTurn(session as any, message, {
+      client: client as any,
+      model: 'gpt-test',
+    })
+
+    expect(mockSendGatedMessage).not.toHaveBeenCalled()
+    expect(outcome.fallback).toBe(false)
+    expect(outcome.actions).toEqual(['cancel_service'])
+    expect(outcome.sessionEnded).toBe(true)
+
+    const agentTurnLogs = consoleLogSpy.mock.calls.filter(
+      (call) => JSON.parse(call[0] as string).event === 'agent_turn'
+    )
+    expect(agentTurnLogs).toHaveLength(1)
+    expect(JSON.parse(agentTurnLogs[0][0] as string)).toMatchObject({
+      event: 'agent_turn',
+      actions: ['cancel_service'],
+      fallback: false,
+      sessionEnded: true,
+    })
+  })
+
+  it('insist_service: suppresses the reply with no sessionEnded (the session stays active)', async () => {
+    const session = buildSession()
+    const message = buildMessage()
+    const client = buildClient()
+    client.createResponse.mockResolvedValueOnce(
+      finalResult({ reply: 'sigue buscando porfa', actions: [{ type: 'insist_service' }] })
+    )
+    mockValidateAgentActions.mockReturnValueOnce({
+      accepted: [{ type: 'insist_service' }],
+      rejected: [],
+    })
+    mockExecuteAgentActions.mockResolvedValueOnce({
+      executed: ['insist_service'],
+      suppressReply: true,
+    })
+
+    const outcome = await runAgentTurn(session as any, message, {
+      client: client as any,
+      model: 'gpt-test',
+    })
+
+    expect(mockSendGatedMessage).not.toHaveBeenCalled()
+    expect(outcome.fallback).toBe(false)
+    expect(outcome.sessionEnded).toBeUndefined()
   })
 
   it('budget exhaustion: refuses the call once AGENT_MAX_TOOL_CALLS is spent and forces a toolChoice:"none" finalize', async () => {
@@ -623,37 +773,6 @@ describe('runAgentTurn: candidate list attachment (chatbot-agent-conversation fo
       rejected: [],
     })
     mockExecuteAgentActions.mockResolvedValueOnce({ executed: ['set_place'], suppressReply: false })
-
-    await runAgentTurn(session as any, message, { client: client as any, model: 'gpt-test' })
-
-    expect(mockSendGatedMessage).toHaveBeenCalledTimes(1)
-    expect(mockSendGatedMessage.mock.calls[0][1].interactive).toBeNull()
-  })
-
-  it('does not attach a list when set_place_from_location actually executed, even if search_place also ran this turn', async () => {
-    const session = buildSession()
-    const message = buildMessage()
-    const client = buildClient()
-    client.createResponse
-      .mockResolvedValueOnce(functionCallsResult('c1', 'search_place'))
-      .mockResolvedValueOnce(
-        finalResult({
-          reply: 'Listo, ubicado',
-          actions: [{ type: 'set_place_from_location', reference: 'frente al parque' }],
-        })
-      )
-    mockExecuteSearchPlace.mockResolvedValueOnce({
-      candidates: [{ id: 'p1', name: 'Studio F Campanario', score: 1 }],
-      hasStrongCandidate: false,
-    })
-    mockValidateAgentActions.mockReturnValueOnce({
-      accepted: [{ type: 'set_place_from_location', reference: 'frente al parque' }],
-      rejected: [],
-    })
-    mockExecuteAgentActions.mockResolvedValueOnce({
-      executed: ['set_place_from_location'],
-      suppressReply: false,
-    })
 
     await runAgentTurn(session as any, message, { client: client as any, model: 'gpt-test' })
 

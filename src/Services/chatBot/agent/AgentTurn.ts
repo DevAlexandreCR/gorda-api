@@ -31,7 +31,7 @@ import {
   SearchPlaceToolResult,
 } from './AgentTools'
 import { validateAgentActions, AgentValidationFacts } from './AgentValidator'
-import { executeAgentActions, storePendingPin, AgentExecutorContext } from './AgentExecutor'
+import { executeAgentActions, AgentExecutorContext } from './AgentExecutor'
 import { buildCandidateListInteractive } from './CandidateListMessage'
 
 // AgentTurn (task 2.8, design D2/D3): orchestrates one full agent turn — model
@@ -71,6 +71,13 @@ export interface AgentTurnOutcome {
   rejected: AgentActionRejection[]
   latencyMs: number
   model: string
+  // Set when AgentExecutor's automatic-booking check actually booked a service
+  // this turn (design D1, task 5.2) — logged on the `agent_turn` line.
+  autoBooked?: boolean
+  // Set when `cancel_service` executed this turn (design D8, task 5.6) —
+  // logged on the `agent_turn` line. The turn still returns normally (never
+  // throws) so Session.processMessage marks the inbound batch processed.
+  sessionEnded?: boolean
 }
 
 // Task 2.9 / design D9: exactly one structured log line per completed turn
@@ -89,6 +96,8 @@ function logAgentTurn(session: Session, messageId: string, outcome: AgentTurnOut
       rejected: outcome.rejected,
       latencyMs: outcome.latencyMs,
       fallback: outcome.fallback,
+      ...(outcome.autoBooked ? { autoBooked: true } : {}),
+      ...(outcome.sessionEnded ? { sessionEnded: true } : {}),
     })
   )
 }
@@ -124,17 +133,24 @@ function deriveActiveServiceStatus(
 function buildValidationFacts(
   context: AgentContext,
   session: Session,
-  ledger: ToolCallLedger,
-  hasLocationThisTurn: boolean
+  ledger: ToolCallLedger
 ): AgentValidationFacts {
   return {
     toolPlaceIds: ledger.ids,
     pendingCandidateIds: session.state.pending_candidates.map((candidate) => candidate.id),
-    hasLocationThisTurn,
-    hasPendingPin: session.state.pending_pin !== null,
     clientExists: context.client !== null,
+    // AgentContextBuilder maps a placeholder stored name to null (design D2),
+    // so a non-null client whose name reads null here is exactly that case.
+    clientNameIsPlaceholder: context.client !== null && context.client.name === null,
     placeConfirmed: context.session.place !== null,
     sessionStatus: context.session.status,
+    // Design D6 ("After booking the agent cannot book"): a service exists
+    // from the validator's point of view whenever the session has moved past
+    // BOOKING, independent of whether the active-service record itself could
+    // be loaded (deriveActiveServiceStatus) — the session's own status is
+    // the authoritative "already booked" signal for set_place/set_comment/
+    // create_service, which never touch the service record directly.
+    serviceExists: context.session.status !== 'BOOKING',
     activeServiceStatus: deriveActiveServiceStatus(context),
   }
 }
@@ -263,7 +279,7 @@ export async function runAgentTurn(
 
     const first = await buildAgentContext(session, currentMessage)
     const firstInput = buildAgentInput(first.context, first.history, currentMessage)
-    const tools = toolsForTurn(hasLocationThisTurn)
+    const tools = toolsForTurn(first.context.session.status, hasLocationThisTurn)
 
     let toolCalls = 0
     // The LAST search_place call's candidates only (not the full ToolCallLedger, which
@@ -285,7 +301,7 @@ export async function runAgentTurn(
     toolCalls += loopResult.toolCallCount
     if (loopResult.lastSearchResult) lastSearchResult = loopResult.lastSearchResult
 
-    let facts = buildValidationFacts(first.context, session, ledger, hasLocationThisTurn)
+    let facts = buildValidationFacts(first.context, session, ledger)
     let validation = validateAgentActions(loopResult.output.actions, facts)
 
     if (validation.rejected.length > 0) {
@@ -315,7 +331,7 @@ export async function runAgentTurn(
       toolCalls += loopResult.toolCallCount
       if (loopResult.lastSearchResult) lastSearchResult = loopResult.lastSearchResult
 
-      facts = buildValidationFacts(retry.context, session, ledger, hasLocationThisTurn)
+      facts = buildValidationFacts(retry.context, session, ledger)
       validation = validateAgentActions(loopResult.output.actions, facts)
 
       if (validation.rejected.length > 0) {
@@ -355,21 +371,22 @@ export async function runAgentTurn(
 
     const result = await executeAgentActions(session, validation.accepted, executorCtx)
 
-    // GPS location fixes the place without search / "Pin without a name": the
-    // agent may legitimately ask for a reference name instead of resolving the
-    // pin this turn (or emit unrelated actions), in which case the pin must be
-    // stored so a later text-only turn can complete it.
-    if (
-      hasLocationThisTurn &&
-      currentMessage.location &&
-      !validation.accepted.some((action) => action.type === 'set_place_from_location')
-    ) {
-      await storePendingPin(session, currentMessage.location)
-    }
-
-    if (result.halted !== 'non_covered_area') {
+    // GPS pin handling moved out of the agent turn entirely (design D3/D4, task
+    // 5.1/5.3): a location this turn no longer has a dedicated action or pending-pin
+    // storage here — a pin reaching this point (pin-plus-text) already had its place
+    // pre-set by TurnDispatcher.handleBookingPin before runAgentTurn was even called,
+    // so it simply gets no special treatment here.
+    {
+      // Design D8: once cancel_service has ended the session this turn, no further
+      // gated send is attempted at all — result.suppressReply is already true for
+      // this case (AgentExecutor), but result.sessionEnded is checked explicitly too
+      // so this gate stays correct even if a future gated send is added below it.
+      // Attempting one here is exactly the retired bug: cancelService completes the
+      // session, and the send would hit session.assertTurnStillValid, which throws
+      // DiscardedTurnError('completed') — dropping the reply, leaving the inbound
+      // messages unprocessed, and skipping the agent_turn log entirely.
       const reply = loopResult.output.reply?.trim() ?? ''
-      if (!result.suppressReply && reply !== '') {
+      if (!result.suppressReply && !result.sessionEnded && reply !== '') {
         const replyMessage = buildReplyMessage(reply)
 
         // Render search_place candidates as a selectable list instead of leaving the
@@ -380,9 +397,7 @@ export async function runAgentTurn(
         // whatever `interactive` buildReplyMessage's cloned DEFAULT_MESSAGE may carry —
         // no merge — so a later admin misconfiguration of the DEFAULT_MESSAGE catalog
         // row is never mistaken for a bug here.
-        const placeWasSet = result.executed.some(
-          (type) => type === 'set_place' || type === 'set_place_from_location'
-        )
+        const placeWasSet = result.executed.some((type) => type === 'set_place')
         if (!placeWasSet && lastSearchResult && lastSearchResult.candidates.length > 0) {
           replyMessage.interactive = buildCandidateListInteractive(
             reply,
@@ -401,6 +416,8 @@ export async function runAgentTurn(
       rejected: allRejected,
       latencyMs: now() - startedAt,
       model,
+      ...(result.autoBooked ? { autoBooked: true } : {}),
+      ...(result.sessionEnded ? { sessionEnded: true } : {}),
     }
     logAgentTurn(session, currentMessage.id, outcome)
     return outcome

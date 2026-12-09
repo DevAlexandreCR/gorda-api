@@ -44,6 +44,11 @@ import { VehicleSnapshot } from '../chatBot/Messages'
 import { resolveDriverCurrentVehicle } from '../drivers/DriverVehicleResolver'
 import { interactiveReplyId } from './interactive/interactiveReplyId'
 import { promoteTextPick } from './interactive/promoteTextPick'
+import { WpMessage } from '../../Types/WpMessage'
+import { classifyServiceAction } from '../chatBot/serviceActions/ServiceActionClassifier'
+import { resolveActiveService } from '../chatBot/serviceActions/ActiveServiceResolver'
+import { executeServiceAction, SendMessage } from '../chatBot/serviceActions/ServiceActionExecutor'
+import { invalidateRebookTicket } from '../chatBot/serviceActions/RebookTicketStore'
 
 export class WhatsAppClient {
   public client: WPClientInterface
@@ -54,6 +59,15 @@ export class WhatsAppClient {
   private offServiceChanged?: () => void
   public deleting = false
   public starting = false
+
+  // Design D13 (task 7.6): bounds the set of canceled-service ids already announced
+  // through announceSessionlessCancellation, so the RTDB listener firing more than once
+  // for the same write (or a late `canceled`/`modified` duplicate) never sends CANCELED
+  // twice. Per-instance, like the rest of this class's in-memory state — lost on restart,
+  // which only degrades to re-announcing a stale cancellation once (same trade-off as the
+  // re-book ticket, design D9).
+  private readonly announcedCanceledServiceIds = new Set<string>()
+  private static readonly MAX_ANNOUNCED_CANCELED_SERVICE_IDS = 500
 
   constructor(client: WpClient) {
     this.wpClient = client
@@ -201,6 +215,16 @@ export class WhatsAppClient {
           )
         }
 
+        // Design D9/D13 (task 7.4): button replies and text from a chat with no active
+        // session are classified for a service action here, before isProcessableMsg —
+        // there is no turn pipeline for these chats, so each message stands on its own.
+        // A chat with an active session skips this (returns false below) and keeps going
+        // through the conversation-turn queue, where TurnDispatcher classifies the merged
+        // turn instead. A recognized action is executed without ever creating a session.
+        if (await this.runServiceActionStep(msg)) {
+          return
+        }
+
         // initClient() registers this listener before onReady assigns this.chatBot,
         // so a restart can deliver queued/offline messages before the chatbot exists.
         // Skip chatbot processing in that case instead of dereferencing it: the
@@ -227,6 +251,72 @@ export class WhatsAppClient {
       const error = e as Error
       console.log('onMessageReceived Error', this.wpClient.alias, error.message)
       Sentry.captureException(error)
+    }
+  }
+
+  // Design D9/D13 (task 7.4): classifies and, when recognized, executes a service action
+  // for a message from a chat with no active session (button replies and text alike —
+  // see onMessageReceived's call site). Returns false, doing nothing, when the line has
+  // neither chatBot nor assistant enabled (spec "Line without a bot mode"), when the
+  // message type cannot carry an action, when a session already exists (TurnDispatcher
+  // owns that case instead), when the message does not classify as an action at all, or
+  // — fix F7 — when it classifies but executeServiceAction reports `handled: false` (an
+  // INSIST tap with no active service and no live re-book ticket, spec "Too late"): in
+  // every one of those cases the message falls straight through to the unchanged
+  // isProcessableMsg path instead of being swallowed here.
+  private async runServiceActionStep(msg: WpMessageInterface): Promise<boolean> {
+    if (!this.wpClient.chatBot && !this.wpClient.assistant) {
+      return false
+    }
+
+    if (msg.type !== MessageTypes.INTERACTIVE && msg.type !== MessageTypes.TEXT) {
+      return false
+    }
+
+    const normalizedChatId = ChatIdHelper.normalize(msg.from)
+    if (this.chatBot?.findSessionByChatId(normalizedChatId)) {
+      return false
+    }
+
+    const action = classifyServiceAction(this.toClassifierMessage(msg))
+    if (!action) {
+      return false
+    }
+
+    const serviceId = await resolveActiveService(this.wpClient.id, normalizedChatId)
+    const sendMessage: SendMessage = async (message) => {
+      if (message.enabled) {
+        await this.sendMessage(normalizedChatId, message)
+      }
+    }
+
+    const handled = await executeServiceAction(action, serviceId, undefined, sendMessage, {
+      wpClientId: this.wpClient.id,
+      chatId: normalizedChatId,
+      messageId: this.resolveInboundMessageId(msg.id),
+      hasSession: false,
+    })
+
+    if (!handled) {
+      return false
+    }
+
+    await MessageRepository.markProcessed(this.wpClient.id, msg.id)
+
+    return true
+  }
+
+  private toClassifierMessage(msg: WpMessageInterface): WpMessage {
+    return {
+      created_at: msg.timestamp,
+      id: msg.id,
+      type: msg.type,
+      msg: msg.body,
+      processed: false,
+      location: msg.location ?? null,
+      interactiveReply: msg.interactiveReply,
+      interactive: null,
+      fromMe: false,
     }
   }
 
@@ -347,12 +437,9 @@ export class WhatsAppClient {
     // Reject stickers outright
     if (msg.type == MessageTypes.STICKER) return false
 
-    // The courtesy filter only applies to the deterministic `assistant` line
-    // (LocationAssistantFlow: pin -> reference name -> comment). That flow is rigid and
-    // would swallow a stray "gracias" as the reference or the comment. On the agent-driven
-    // `chatBot` line, the model itself judges acknowledgment vs. new intent, and
-    // TurnDispatcher already no-ops SUPPORT/COMPLETED sessions, so the "thanks after a
-    // finished service" case this filter was written for is covered there regardless.
+    // The unconditional courtesy filter only applies to the deterministic `assistant`
+    // line (LocationAssistantFlow: pin -> reference name -> comment). That flow is rigid
+    // and would swallow a stray "gracias" as the reference or the comment, even mid-flow.
     if (
       this.wpClient.assistant &&
       msg.type == MessageTypes.TEXT &&
@@ -361,6 +448,19 @@ export class WhatsAppClient {
       return false
 
     const session = this.chatBot.findSessionByChatId(msg.from)
+
+    // On the agent-driven `chatBot` line, once a session exists TurnDispatcher itself
+    // judges acknowledgment vs. new intent (design D7). Before any session exists, apply
+    // the same courtesy filter as the assistant line, so "gracias" after a finished ride
+    // does not open a new session.
+    if (
+      this.wpClient.chatBot &&
+      !session &&
+      msg.type == MessageTypes.TEXT &&
+      MessageHelper.isCourtesyMessage(msg.body)
+    )
+      return false
+
     if (session && this.isMessageTypeSupported(msg.type)) return true
     if (this.wpClient.assistant) return msg.type === MessageTypes.LOCATION
     if (this.wpClient.chatBot) {
@@ -520,6 +620,15 @@ export class WhatsAppClient {
   }
 
   onNewService = async (snapshot: DataSnapshot): Promise<void> => {
+    // Fix F2: this notification fires for every new service on this line,
+    // bot-booked or operator/admin-created alike (the one WhatsAppClient service
+    // event that observes the latter) — so it drops any live re-book ticket
+    // (design D13) before the booking-path invalidation in ServiceBooking.bookService
+    // could otherwise be bypassed by a service created outside that function.
+    // Done synchronously, ahead of the 2s send delay below, to close the window.
+    const earlyNotification: WpNotificationType = snapshot.val()
+    invalidateRebookTicket(earlyNotification.wp_client_id, earlyNotification.client_id)
+
     setTimeout(async () => {
       const notification: WpNotificationType = snapshot.val()
       this.cancelTimeout(snapshot.key!!, notification.client_id)
@@ -579,7 +688,10 @@ export class WhatsAppClient {
 
     let session = this.chatBot.findSessionByChatId(service.client_id)
 
-    if (!session) return Promise.resolve()
+    if (!session) {
+      await this.announceSessionlessCancellation(service)
+      return Promise.resolve()
+    }
 
     let message: ChatBotMessage | false = false
     let mustSend: boolean = false
@@ -674,6 +786,42 @@ export class WhatsAppClient {
 
     if (mustSend && message && !this.wpClient.wpNotifications)
       await this.sendMessage(service.client_id, message)
+  }
+
+  /**
+   * Design D13 (task 7.6): on a line without `wpNotifications` (whose own notification
+   * handler already covers a service with no session), this is the only path that
+   * announces a cancellation to a customer with no chat session — an operator-created
+   * service canceled by the customer, by an operator, or by expiry (`CancelPendingServicesJob`).
+   * With a session, serviceChanged's STATUS_CANCELED branch above still applies.
+   *
+   * Three independent guards gate the send: the line must not have `wpNotifications`
+   * (that path already handles this, spec "Line without a bot mode" style separation of
+   * concerns), the service must belong to this very line (`wp_client_id` match — a
+   * multi-line deployment must not cross-announce), and the message must be enabled. The
+   * announced id is claimed synchronously, before the `sendMessage` await, so a duplicate
+   * `child_changed`/`value` event for the same write can never double-send (same
+   * before-first-await claim pattern as the notification flags above).
+   */
+  private async announceSessionlessCancellation(service: Service): Promise<void> {
+    if (this.wpClient.wpNotifications) return
+    if (service.status !== Service.STATUS_CANCELED) return
+    if (service.wp_client_id !== this.wpClient.id) return
+    if (!service.id || this.announcedCanceledServiceIds.has(service.id)) return
+
+    const message = Messages.getSingleMessage(MessagesEnum.CANCELED)
+    if (!message.enabled) return
+
+    this.rememberAnnouncedCanceledService(service.id)
+    await this.sendMessage(service.client_id, message)
+  }
+
+  private rememberAnnouncedCanceledService(serviceId: string): void {
+    this.announcedCanceledServiceIds.add(serviceId)
+    if (this.announcedCanceledServiceIds.size > WhatsAppClient.MAX_ANNOUNCED_CANCELED_SERVICE_IDS) {
+      const oldest = this.announcedCanceledServiceIds.values().next().value
+      if (oldest) this.announcedCanceledServiceIds.delete(oldest)
+    }
   }
 
   async sendMessage(chatId: string, message: ChatBotMessage): Promise<void> {

@@ -77,3 +77,22 @@ describe('MessageRepository.findLatestOutbound', () => {
     })
   })
 })
+
+// Design D9, task 7.4: the service-action step marks a session-less action's inbound
+// row processed directly, without re-running addMessage's findOrCreate (and its
+// ChatRepository/ChatRealtimeGateway side effects) for a row the admin panel already
+// saw as unprocessed.
+describe('MessageRepository.markProcessed', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  it('flips only the processed flag, scoped by wpClientId and messageId', async () => {
+    await MessageRepository.markProcessed('wp-1', 'wamid-1')
+
+    expect(WhatsappMessageRecord.update).toHaveBeenCalledWith(
+      { processed: true },
+      { where: { wpClientId: 'wp-1', messageId: 'wamid-1' } }
+    )
+  })
+})

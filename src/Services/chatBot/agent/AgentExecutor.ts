@@ -1,31 +1,35 @@
 import Session from '../../../Models/Session'
 import Container from '../../../Container/Container'
 import MessageHelper from '../../../Helpers/MessageHelper'
-import * as Messages from '../Messages'
-import { MessagesEnum } from '../MessagesEnum'
+import ServiceRepository from '../../../Repositories/ServiceRepository'
 import { Store } from '../../store/Store'
 import { WpMessage } from '../../../Types/WpMessage'
-import { WpLocation } from '../../../Types/WpLocation'
 import { PlaceInterface } from '../../../Interfaces/PlaceInterface'
 import { SessionStatePlaceCandidate } from '../../../Types/SessionState'
 import { bookService } from '../ServiceBooking'
+import { ensureClient } from '../ClientResolution'
 import { cancelService, insistService, SendMessage } from '../deterministic/DeterministicHandlers'
 import { AgentAction, AgentActionType } from './AgentPrompt'
 
 // Action vocabulary and deterministic validation / Service creation turn sends the
-// catalog confirmation only / GPS location fixes the place without search / Support
-// escalation (chatbot-agent-conversation spec) — design D3, task 2.7. AgentValidator
-// (task 2.5) has already accepted every action passed in `acceptedActions`: this module
-// only applies them, in order, through the existing repositories/helpers.
+// catalog confirmation only / Support escalation (chatbot-agent-conversation spec) —
+// design D1/D3, tasks 2.7/5.2. AgentValidator (task 2.5) has already accepted every
+// action passed in `acceptedActions`: this module applies them, in order, through the
+// existing repositories/helpers, then books automatically (design D1, task 5.2) once
+// every accepted action has run. GPS pin handling (design D3/D4, task 5.1/5.3) no
+// longer runs through the agent at all: `set_place_from_location` and the pending-pin
+// coverage check used to live here and are gone. A pin-plus-text turn that reaches the
+// agent today already has its place pre-set by TurnDispatcher.handleBookingPin (task
+// 5.3, PinBooking.resolvePinPlace) before this module ever runs — autoBookIfReady below
+// just sees a confirmed session.place like any other turn, with no dedicated action.
 
 export interface AgentExecutorContext {
   // Turn-gated outbound send injected by AgentTurn (task 2.8) — the same function
   // ResponseContract.sendMessage/TurnSupport wraps, reused unchanged here (design D3:
   // "All sends go through the existing sendMessage path").
   sendMessage: SendMessage
-  // The current merged unprocessed message for this turn — source of the GPS
-  // coordinates for set_place_from_location and, via session.chat, the WhatsApp
-  // contact/pushname for set_client_name.
+  // The current merged unprocessed message for this turn — source, via
+  // session.chat, of the WhatsApp contact/pushname for set_client_name.
   currentMessage: WpMessage
   // The pool of place candidates AgentValidator accepted `set_place` ids against this
   // turn (ToolCallLedger.candidates unioned with session.state.pending_candidates from
@@ -36,34 +40,41 @@ export interface AgentExecutorContext {
   placeCandidates: SessionStatePlaceCandidate[]
 }
 
-export type ExecutionHaltReason = 'non_covered_area'
-
 export interface ExecutionResult {
-  // AgentActionType values that actually took effect, in the order applied (stops
-  // early on `halted`). `set_place`/`set_place_from_location` are omitted here when
-  // their apply function degraded defensively without setting a place, so consumers
-  // (AgentTurn's candidate-list gate, the agent_turn log) see what really happened —
-  // not merely what AgentValidator accepted.
+  // AgentActionType values that actually took effect, in the order applied.
+  // `set_place` is omitted here when its apply function degraded defensively without
+  // setting a place, so consumers (AgentTurn's candidate-list gate, the agent_turn log)
+  // see what really happened — not merely what AgentValidator accepted.
   executed: AgentActionType[]
-  // Set when a validated `create_service` executed this turn (spec: "Service creation
-  // turn sends the catalog confirmation only") — AgentTurn must discard the agent's
-  // reply text and let the SERVICE_CREATED catalog message speak for the turn instead.
+  // Set when the turn's reply must not reach the customer — today only the
+  // automatic-booking path below sets this (design D1): AgentTurn discards the
+  // agent's reply text and lets the SERVICE_CREATED catalog message speak for the
+  // turn instead.
   suppressReply: boolean
-  // Set when a `set_place_from_location` pin fell outside the covered area: the
-  // executor already sent NON_COVERED_AREA and moved the session to COMPLETED, and
-  // stopped applying any further action in the list.
-  halted?: ExecutionHaltReason
   // Set when `escalate_support` executed — AgentTurn still sends the agent's reply for
   // this turn (spec: "Support escalation and failure fallback": "the backend SHALL
-  // send the agent's reply, move the session to SUPPORT").
+  // send the agent's reply, move the session to SUPPORT"), and the automatic-booking
+  // check below skips booking entirely for this turn.
   escalated?: boolean
+  // Set when the automatic-booking check (design D1, task 5.2) actually booked a
+  // service this turn — logged on the `agent_turn` line as `autoBooked: true`
+  // (AgentTurn). True whether or not the model's output contained `create_service`.
+  autoBooked?: boolean
+  // Set when `cancel_service` executed this turn (design D8, task 5.6): the
+  // session moved to COMPLETED mid-turn. AgentTurn skips every further gated
+  // send once this is set, logs it on the `agent_turn` line, and otherwise
+  // returns normally so Session.processMessage marks the inbound batch
+  // processed — the `CANCELED` catalog message, not the agent's own reply,
+  // is the only confirmation the customer gets (design D13).
+  sessionEnded?: boolean
 }
 
 async function applySetClientName(session: Session, name: string): Promise<void> {
   // Same contact shape AskingForName/Created build today: the WhatsApp contact
   // fetched off the chat, pushname overridden with the agent-provided (normalized)
-  // name, then cached through Store.createClient so any later action in this same
-  // turn (e.g. create_service) sees it via Store.findClientById.
+  // name, then cached through Store.createClient so the automatic-booking check
+  // below (ensureClient) sees it via Store.findClientById instead of creating a
+  // second, placeholder-named client.
   const contact = await session.chat.getContact()
   contact.pushname = MessageHelper.normalizeName(name)
   await Store.getInstance().createClient(contact)
@@ -107,103 +118,42 @@ async function applySetPlace(
 }
 
 /**
- * Coverage check duplicated minimally from ResponseContract.findContainingPolygon /
- * getPlaceFromLocation (design D3: "extract or duplicate minimally"): single-city
- * deployment today, hardcoded to 'popayan' (the real polygon check is commented out
- * there too). Kept local instead of imported so this module carries no dependency on
- * ResponseContract, which task 3.4 deletes.
+ * The backend books; the model only proposes (design D1, task 5.2). Once every
+ * accepted action for this turn has run, book automatically whenever the turn
+ * leaves a confirmed place with no service yet and no support escalation —
+ * whether or not the model's output contained `create_service` (that action is
+ * now a no-op hint, handled inline in the switch below). `ensureClient` (design
+ * D2) creates the client silently from the WhatsApp contact first when none
+ * exists yet, so an unnamed first-time customer is never asked for a name
+ * before booking. Guarding on `session.service_id` (set only once `bookService`
+ * succeeds) is what keeps this single even when the model also emits
+ * `create_service`: that action does nothing on its own, so there is exactly
+ * one write path for a given turn.
  */
-function resolveCoverageCity() {
-  return Store.getInstance().findCityById('popayan') ?? null
-}
-
-// `applied` reports whether the place was actually set on the session (so
-// executeAgentActions can report `executed` truthfully); `halted` reports whether the
-// turn must stop applying further actions. The two are independent: a non-covered pin
-// halts the turn (already sent NON_COVERED_AREA and completed the session) but never
-// applies a place, so it is `{ applied: false, halted: true }`.
-async function applySetPlaceFromLocation(
+async function autoBookIfReady(
   session: Session,
-  reference: string,
-  ctx: AgentExecutorContext
-): Promise<{ applied: boolean; halted: boolean }> {
-  // GPS location fixes the place without search: the pin is either the current
-  // message's location, or — when the customer's reference-name message arrives on a
-  // later, text-only turn — the pin stored by storePendingPin on the turn the location
-  // itself arrived on. AgentValidator already requires one of the two to be present.
-  const pin = ctx.currentMessage.location
-    ? { lat: ctx.currentMessage.location.lat, lng: ctx.currentMessage.location.lng }
-    : session.state.pending_pin
+  ctx: AgentExecutorContext,
+  escalated: boolean
+): Promise<boolean> {
+  if (escalated) return false
+  if (!session.place) return false
+  if (session.service_id) return false
 
-  if (!pin) {
-    console.error(
-      'AgentExecutor: set_place_from_location with no location this turn and no pending pin',
-      session.id
-    )
-    return { applied: false, halted: false }
-  }
-
-  const city = resolveCoverageCity()
-  if (!city) {
-    await ctx.sendMessage(Messages.getSingleMessage(MessagesEnum.NON_COVERED_AREA))
-    await session.setStatus(Session.STATUS_COMPLETED)
-    return { applied: false, halted: true }
-  }
-
-  const place: PlaceInterface = {
-    id: '',
-    name: reference,
-    lat: pin.lat,
-    lng: pin.lng,
-    location: null,
-    cityId: city.id,
-  }
-
-  await session.setPlace(place)
-  await session.setState({ pending_pin: null })
-  return { applied: true, halted: false }
-}
-
-async function applyCreateService(session: Session, ctx: AgentExecutorContext): Promise<void> {
-  const place = session.place
-  const client = Store.getInstance().findClientById(session.chat_id)
-
-  if (!place || !client) {
-    // Should be unreachable: AgentValidator's create_service rule requires
-    // clientExists/placeConfirmed. Degrade defensively rather than throwing.
-    console.error('AgentExecutor: create_service missing place or client', session.id, {
-      hasPlace: !!place,
-      hasClient: !!client,
-    })
-    return
-  }
-
+  const client = await ensureClient(session)
   await bookService(session, {
-    place,
+    place: session.place,
     client,
     comment: session.state.comment,
     sendMessage: ctx.sendMessage,
   })
-}
-
-/**
- * Stores the current turn's GPS pin as pending (chatbot-agent-conversation spec, "GPS
- * location fixes the place without search", "Pin without a name" scenario): called by
- * AgentTurn (task 2.8) when the merged turn carries a location but the agent's output
- * did not include set_place_from_location (e.g. it asked for a reference name
- * instead). The next text-only turn's set_place_from_location(reference) then resolves
- * against this stored pin.
- */
-export async function storePendingPin(session: Session, location: WpLocation): Promise<void> {
-  await session.setState({ pending_pin: { lat: location.lat, lng: location.lng } })
+  return true
 }
 
 /**
  * Applies AgentValidator's accepted actions, in order, through the existing
- * repositories and deterministic helpers (design D3, task 2.7). Stops early only when
- * an action halts the turn outright (a non-covered pin, which already sent the
- * customer-facing message and ended the session) — every other action always runs
- * to completion even if a previous one degraded defensively.
+ * repositories and deterministic helpers (design D3, task 2.7), then books
+ * automatically when the turn is ready (design D1, task 5.2). Every action always
+ * runs to completion even if a previous one degraded defensively.
  */
 export async function executeAgentActions(
   session: Session,
@@ -213,6 +163,7 @@ export async function executeAgentActions(
   const executed: AgentActionType[] = []
   let suppressReply = false
   let escalated = false
+  let sessionEnded = false
 
   for (const action of acceptedActions) {
     switch (action.type) {
@@ -229,36 +180,63 @@ export async function executeAgentActions(
         break
       }
 
-      case 'set_place_from_location': {
-        const { applied, halted } = await applySetPlaceFromLocation(session, action.reference, ctx)
-        if (applied) {
-          executed.push(action.type)
-        }
-        if (halted) {
-          return { executed, suppressReply, halted: 'non_covered_area' }
-        }
-        break
-      }
-
       case 'set_comment':
         await session.setState({ comment: action.text })
         executed.push(action.type)
         break
 
       case 'create_service':
-        await applyCreateService(session, ctx)
+        // No-op hint (design D1, task 5.2): the backend books automatically
+        // below once every action has run, with or without this action
+        // present, so the model's output can never itself trigger a write.
+        executed.push(action.type)
+        break
+
+      case 'add_service_note': {
+        // AgentValidator (design D6) already requires an active service before
+        // accepting this action, so session.service_id is set here. Only
+        // report it as executed when the note actually landed (design D6/D10,
+        // ServiceRepository.appendComment): once the bound (three notes, 240
+        // characters) is reached, appendComment aborts its transaction and
+        // returns false, and the note is silently dropped for this turn.
+        const appended = await ServiceRepository.appendComment(
+          session.service_id as string,
+          action.text
+        )
+        if (appended) {
+          executed.push(action.type)
+        }
+        break
+      }
+
+      case 'cancel_service': {
+        // Design D8: cancel/insist turns speak only through the catalog
+        // (CANCELED/INSISTING, design D13) — the model's own reply for this
+        // turn must never be sent, so this action always suppresses it.
+        // cancelService completes the session (session.setStatus(COMPLETED)
+        // above), which is exactly the condition that used to make the reply
+        // send downstream throw DiscardedTurnError('completed'); sessionEnded
+        // tells AgentTurn to skip that send instead of attempting it.
+        //
+        // Fix (validator finding L2): cancelService now reports whether
+        // cancelIfActive actually committed. sessionEnded is only set when it
+        // did — session.setStatus(COMPLETED) only runs on a commit too, so
+        // this keeps sessionEnded in sync with whether the session was
+        // actually completed, instead of claiming it unconditionally.
+        const canceled = await cancelService(session.service_id, session)
         executed.push(action.type)
         suppressReply = true
+        if (canceled) sessionEnded = true
         break
-
-      case 'cancel_service':
-        await cancelService(session)
-        executed.push(action.type)
-        break
+      }
 
       case 'insist_service':
-        await insistService(session, ctx.sendMessage)
+        // Design D8: same reply suppression as cancel_service — INSISTING is
+        // the only confirmation, sent by insistService itself via
+        // ctx.sendMessage above. The session stays active, so no sessionEnded.
+        await insistService(session.service_id, session, ctx.sendMessage)
         executed.push(action.type)
+        suppressReply = true
         break
 
       case 'escalate_support':
@@ -269,9 +247,14 @@ export async function executeAgentActions(
     }
   }
 
+  const autoBooked = await autoBookIfReady(session, ctx, escalated)
+  if (autoBooked) suppressReply = true
+
   return {
     executed,
     suppressReply,
     ...(escalated ? { escalated: true } : {}),
+    ...(autoBooked ? { autoBooked: true } : {}),
+    ...(sessionEnded ? { sessionEnded: true } : {}),
   }
 }
