@@ -6,14 +6,16 @@ import { WpMessage } from '../../../Types/WpMessage'
 import { PlaceInterface } from '../../../Interfaces/PlaceInterface'
 import { SessionStatePlaceCandidate } from '../../../Types/SessionState'
 import { bookService } from '../ServiceBooking'
+import { ensureClient } from '../ClientResolution'
 import { cancelService, insistService, SendMessage } from '../deterministic/DeterministicHandlers'
 import { AgentAction, AgentActionType } from './AgentPrompt'
 
 // Action vocabulary and deterministic validation / Service creation turn sends the
 // catalog confirmation only / Support escalation (chatbot-agent-conversation spec) —
-// design D3, task 2.7. AgentValidator (task 2.5) has already accepted every action
-// passed in `acceptedActions`: this module only applies them, in order, through the
-// existing repositories/helpers. GPS pin handling (design D3/D4, task 5.1/5.3) no
+// design D1/D3, tasks 2.7/5.2. AgentValidator (task 2.5) has already accepted every
+// action passed in `acceptedActions`: this module applies them, in order, through the
+// existing repositories/helpers, then books automatically (design D1, task 5.2) once
+// every accepted action has run. GPS pin handling (design D3/D4, task 5.1/5.3) no
 // longer runs through the agent at all: `set_place_from_location` and the pending-pin
 // coverage check used to live here and are gone — a pin reaching the agent turn today
 // (pin-plus-text, before task 5.3 pre-sets the place at the dispatcher) gets no special
@@ -42,21 +44,28 @@ export interface ExecutionResult {
   // setting a place, so consumers (AgentTurn's candidate-list gate, the agent_turn log)
   // see what really happened — not merely what AgentValidator accepted.
   executed: AgentActionType[]
-  // Set when a validated `create_service` executed this turn (spec: "Service creation
-  // turn sends the catalog confirmation only") — AgentTurn must discard the agent's
-  // reply text and let the SERVICE_CREATED catalog message speak for the turn instead.
+  // Set when the turn's reply must not reach the customer — today only the
+  // automatic-booking path below sets this (design D1): AgentTurn discards the
+  // agent's reply text and lets the SERVICE_CREATED catalog message speak for the
+  // turn instead.
   suppressReply: boolean
   // Set when `escalate_support` executed — AgentTurn still sends the agent's reply for
   // this turn (spec: "Support escalation and failure fallback": "the backend SHALL
-  // send the agent's reply, move the session to SUPPORT").
+  // send the agent's reply, move the session to SUPPORT"), and the automatic-booking
+  // check below skips booking entirely for this turn.
   escalated?: boolean
+  // Set when the automatic-booking check (design D1, task 5.2) actually booked a
+  // service this turn — logged on the `agent_turn` line as `autoBooked: true`
+  // (AgentTurn). True whether or not the model's output contained `create_service`.
+  autoBooked?: boolean
 }
 
 async function applySetClientName(session: Session, name: string): Promise<void> {
   // Same contact shape AskingForName/Created build today: the WhatsApp contact
   // fetched off the chat, pushname overridden with the agent-provided (normalized)
-  // name, then cached through Store.createClient so any later action in this same
-  // turn (e.g. create_service) sees it via Store.findClientById.
+  // name, then cached through Store.createClient so the automatic-booking check
+  // below (ensureClient) sees it via Store.findClientById instead of creating a
+  // second, placeholder-named client.
   const contact = await session.chat.getContact()
   contact.pushname = MessageHelper.normalizeName(name)
   await Store.getInstance().createClient(contact)
@@ -99,31 +108,42 @@ async function applySetPlace(
   return true
 }
 
-async function applyCreateService(session: Session, ctx: AgentExecutorContext): Promise<void> {
-  const place = session.place
-  const client = Store.getInstance().findClientById(session.chat_id)
+/**
+ * The backend books; the model only proposes (design D1, task 5.2). Once every
+ * accepted action for this turn has run, book automatically whenever the turn
+ * leaves a confirmed place with no service yet and no support escalation —
+ * whether or not the model's output contained `create_service` (that action is
+ * now a no-op hint, handled inline in the switch below). `ensureClient` (design
+ * D2) creates the client silently from the WhatsApp contact first when none
+ * exists yet, so an unnamed first-time customer is never asked for a name
+ * before booking. Guarding on `session.service_id` (set only once `bookService`
+ * succeeds) is what keeps this single even when the model also emits
+ * `create_service`: that action does nothing on its own, so there is exactly
+ * one write path for a given turn.
+ */
+async function autoBookIfReady(
+  session: Session,
+  ctx: AgentExecutorContext,
+  escalated: boolean
+): Promise<boolean> {
+  if (escalated) return false
+  if (!session.place) return false
+  if (session.service_id) return false
 
-  if (!place || !client) {
-    // Should be unreachable: AgentValidator's create_service rule requires
-    // clientExists/placeConfirmed. Degrade defensively rather than throwing.
-    console.error('AgentExecutor: create_service missing place or client', session.id, {
-      hasPlace: !!place,
-      hasClient: !!client,
-    })
-    return
-  }
-
+  const client = await ensureClient(session)
   await bookService(session, {
-    place,
+    place: session.place,
     client,
     comment: session.state.comment,
     sendMessage: ctx.sendMessage,
   })
+  return true
 }
 
 /**
  * Applies AgentValidator's accepted actions, in order, through the existing
- * repositories and deterministic helpers (design D3, task 2.7). Every action always
+ * repositories and deterministic helpers (design D3, task 2.7), then books
+ * automatically when the turn is ready (design D1, task 5.2). Every action always
  * runs to completion even if a previous one degraded defensively.
  */
 export async function executeAgentActions(
@@ -156,9 +176,10 @@ export async function executeAgentActions(
         break
 
       case 'create_service':
-        await applyCreateService(session, ctx)
+        // No-op hint (design D1, task 5.2): the backend books automatically
+        // below once every action has run, with or without this action
+        // present, so the model's output can never itself trigger a write.
         executed.push(action.type)
-        suppressReply = true
         break
 
       case 'cancel_service':
@@ -179,9 +200,13 @@ export async function executeAgentActions(
     }
   }
 
+  const autoBooked = await autoBookIfReady(session, ctx, escalated)
+  if (autoBooked) suppressReply = true
+
   return {
     executed,
     suppressReply,
     ...(escalated ? { escalated: true } : {}),
+    ...(autoBooked ? { autoBooked: true } : {}),
   }
 }

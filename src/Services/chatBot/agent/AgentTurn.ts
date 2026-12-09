@@ -71,6 +71,9 @@ export interface AgentTurnOutcome {
   rejected: AgentActionRejection[]
   latencyMs: number
   model: string
+  // Set when AgentExecutor's automatic-booking check actually booked a service
+  // this turn (design D1, task 5.2) — logged on the `agent_turn` line.
+  autoBooked?: boolean
 }
 
 // Task 2.9 / design D9: exactly one structured log line per completed turn
@@ -89,6 +92,7 @@ function logAgentTurn(session: Session, messageId: string, outcome: AgentTurnOut
       rejected: outcome.rejected,
       latencyMs: outcome.latencyMs,
       fallback: outcome.fallback,
+      ...(outcome.autoBooked ? { autoBooked: true } : {}),
     })
   )
 }
@@ -391,6 +395,7 @@ export async function runAgentTurn(
       rejected: allRejected,
       latencyMs: now() - startedAt,
       model,
+      ...(result.autoBooked ? { autoBooked: true } : {}),
     }
     logAgentTurn(session, currentMessage.id, outcome)
     return outcome

@@ -261,6 +261,81 @@ describe('runAgentTurn (chatbot-agent-conversation, task 2.8)', () => {
     expect(outcome.fallback).toBe(false)
   })
 
+  // design D1 / task 5.2: AgentExecutor's `autoBooked` flag is surfaced on the turn
+  // outcome and the `agent_turn` log line — AgentExecutor itself is mocked in this
+  // spec file, so this only proves AgentTurn passes the flag through unchanged.
+  it('autoBooked: passed through from the executor onto the outcome and the agent_turn log', async () => {
+    const session = buildSession()
+    const message = buildMessage()
+    const client = buildClient()
+    client.createResponse.mockResolvedValueOnce(
+      finalResult({
+        reply: '¿Qué servicio necesitas?',
+        actions: [{ type: 'set_place', placeId: 'p1' }],
+      })
+    )
+    mockValidateAgentActions.mockReturnValueOnce({
+      accepted: [{ type: 'set_place', placeId: 'p1' }],
+      rejected: [],
+    })
+    mockExecuteAgentActions.mockResolvedValueOnce({
+      executed: ['set_place'],
+      suppressReply: true,
+      autoBooked: true,
+    })
+
+    const outcome = await runAgentTurn(session as any, message, {
+      client: client as any,
+      model: 'gpt-test',
+    })
+
+    expect(mockSendGatedMessage).not.toHaveBeenCalled()
+    expect(outcome.autoBooked).toBe(true)
+
+    const agentTurnLogs = consoleLogSpy.mock.calls.filter(
+      (call) => JSON.parse(call[0] as string).event === 'agent_turn'
+    )
+    expect(agentTurnLogs).toHaveLength(1)
+    expect(JSON.parse(agentTurnLogs[0][0] as string)).toMatchObject({
+      event: 'agent_turn',
+      autoBooked: true,
+    })
+  })
+
+  // Confirms the field is omitted (not merely false) when the executor did not
+  // auto-book, matching the existing `escalated` convention on ExecutionResult and
+  // keeping the strict `toEqual` log assertions above (which list no `autoBooked`
+  // key) valid for every turn where nothing was booked.
+  it('autoBooked: omitted from the outcome and the log when the executor did not auto-book', async () => {
+    const session = buildSession()
+    const message = buildMessage()
+    const client = buildClient()
+    client.createResponse.mockResolvedValueOnce(
+      finalResult({ reply: 'Claro', actions: [{ type: 'set_comment', text: 'x' }] })
+    )
+    mockValidateAgentActions.mockReturnValueOnce({
+      accepted: [{ type: 'set_comment', text: 'x' }],
+      rejected: [],
+    })
+    mockExecuteAgentActions.mockResolvedValueOnce({
+      executed: ['set_comment'],
+      suppressReply: false,
+    })
+
+    const outcome = await runAgentTurn(session as any, message, {
+      client: client as any,
+      model: 'gpt-test',
+    })
+
+    expect(outcome.autoBooked).toBeUndefined()
+    expect('autoBooked' in outcome).toBe(false)
+
+    const agentTurnLogs = consoleLogSpy.mock.calls.filter(
+      (call) => JSON.parse(call[0] as string).event === 'agent_turn'
+    )
+    expect('autoBooked' in JSON.parse(agentTurnLogs[0][0] as string)).toBe(false)
+  })
+
   it('budget exhaustion: refuses the call once AGENT_MAX_TOOL_CALLS is spent and forces a toolChoice:"none" finalize', async () => {
     const session = buildSession()
     const message = buildMessage()
