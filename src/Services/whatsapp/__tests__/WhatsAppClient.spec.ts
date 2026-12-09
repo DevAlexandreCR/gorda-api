@@ -71,6 +71,9 @@ jest.mock('../../../Repositories/WpNotificationRepository', () => ({
     onNewService: jest.fn(),
     onServiceCanceled: jest.fn(),
     onServiceTerminated: jest.fn(),
+    // onNewService's own 2s-delayed send (fix F2's tests call the handler
+    // directly) reaches this on its success path.
+    deleteNotification: jest.fn(),
   },
 }))
 
@@ -172,7 +175,10 @@ import Session from '../../../Models/Session'
 import ChatSessionRecord from '../../../Models/ChatSessionRecord'
 import WhatsappMessageRecord from '../../../Models/WhatsappMessageRecord'
 import MessageRepository from '../../../Repositories/MessageRepository'
-import { recordRebookTicket, consumeRebookTicket } from '../../chatBot/serviceActions/RebookTicketStore'
+import {
+  recordRebookTicket,
+  consumeRebookTicket,
+} from '../../chatBot/serviceActions/RebookTicketStore'
 import WpNotificationRepository from '../../../Repositories/WpNotificationRepository'
 import ServiceRepository from '../../../Repositories/ServiceRepository'
 import SessionRepository from '../../../Repositories/SessionRepository'
@@ -806,6 +812,18 @@ describe('WhatsAppClient.serviceChanged — sessionless CANCELED announcement (d
 // line/client — the booking-path invalidation in ServiceBooking.bookService
 // never runs for a service created outside the chatbot.
 describe('WhatsAppClient.onNewService invalidates a live re-book ticket (fix F2)', () => {
+  // onNewService schedules its own send 2s later (unrelated to the invalidation,
+  // which runs synchronously beforehand) — fake timers keep that scheduled
+  // callback from ever firing as a real OS timer past this describe block, so it
+  // can never reach for WpNotificationRepository.deleteNotification mid-suite.
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
   function buildNewServiceSnapshot(overrides: Record<string, unknown> = {}): DataSnapshot {
     return {
       key: 'svc-new-1',
@@ -1571,6 +1589,17 @@ describe('WhatsAppClient.onMessageReceived service-action step (design D9/D13, t
   // the send through.
   it('chatBot line, no session: ambiguous cancel text sends CONFIRM_CANCEL through the raw client, never through a session', async () => {
     ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue('svc-1')
+    // Fix F6: executeServiceAction only sends a message that really is the
+    // CONFIRM_CANCEL row — the file-level default findMessageById mock returns an
+    // unrelated id, so this test (unlike the "disabled" one below) must say so too.
+    ;(Store.getInstance().findMessageById as jest.Mock).mockReturnValueOnce({
+      id: MessagesEnum.CONFIRM_CANCEL,
+      name: MessagesEnum.CONFIRM_CANCEL,
+      message: '¿Deseas cancelar tu servicio?',
+      enabled: true,
+      description: '',
+      interactive: null,
+    })
     const { whatsAppClient, client, chatBot } = buildClient({ chatBot: true, assistant: false })
     const msg = buildMsg({ type: MessageTypes.TEXT, body: '¿Se puede cancelar todavía?' })
 

@@ -82,7 +82,13 @@ export async function executeServiceAction(
     case ServiceAction.CONFIRM_CANCEL: {
       if (serviceId) {
         const message = Messages.getSingleMessage(MessagesEnum.CONFIRM_CANCEL)
-        if (message.enabled) {
+        // Fix F6: Store.findMessageById synthesizes an always-enabled DEFAULT_MESSAGE
+        // placeholder (its `id` comes back as DEFAULT_MESSAGE, not CONFIRM_CANCEL)
+        // when the CONFIRM_CANCEL catalog row is missing — e.g. its seed migration
+        // hasn't run yet. Sending that literal placeholder text to the customer
+        // would be worse than sending nothing, so this only sends a message that is
+        // actually the CONFIRM_CANCEL row.
+        if (message.id === MessagesEnum.CONFIRM_CANCEL && message.enabled) {
           await sendMessage(message)
         }
       }
