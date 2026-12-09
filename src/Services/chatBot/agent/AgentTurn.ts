@@ -139,6 +139,13 @@ function buildValidationFacts(
     clientNameIsPlaceholder: context.client !== null && context.client.name === null,
     placeConfirmed: context.session.place !== null,
     sessionStatus: context.session.status,
+    // Design D6 ("After booking the agent cannot book"): a service exists
+    // from the validator's point of view whenever the session has moved past
+    // BOOKING, independent of whether the active-service record itself could
+    // be loaded (deriveActiveServiceStatus) — the session's own status is
+    // the authoritative "already booked" signal for set_place/set_comment/
+    // create_service, which never touch the service record directly.
+    serviceExists: context.session.status !== 'BOOKING',
     activeServiceStatus: deriveActiveServiceStatus(context),
   }
 }
@@ -267,7 +274,7 @@ export async function runAgentTurn(
 
     const first = await buildAgentContext(session, currentMessage)
     const firstInput = buildAgentInput(first.context, first.history, currentMessage)
-    const tools = toolsForTurn(hasLocationThisTurn)
+    const tools = toolsForTurn(first.context.session.status, hasLocationThisTurn)
 
     let toolCalls = 0
     // The LAST search_place call's candidates only (not the full ToolCallLedger, which

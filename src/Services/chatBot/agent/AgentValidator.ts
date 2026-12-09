@@ -21,6 +21,10 @@ export interface AgentValidationFacts {
   clientNameIsPlaceholder: boolean
   // Whether the session already has a confirmed place.
   placeConfirmed: boolean
+  // Whether a service already exists for this session (design D6, "After
+  // booking the agent cannot book"): true once the session has left BOOKING.
+  // set_place, set_comment and create_service all require this to be false.
+  serviceExists: boolean
   // Session status. The agent (and therefore the validator) only ever runs
   // in these three statuses; SUPPORT/COMPLETED turns never reach the agent.
   sessionStatus: AgentSessionStatus
@@ -82,6 +86,9 @@ function rejectionReason(
 ): string | null {
   switch (action.type) {
     case 'set_place': {
+      if (facts.serviceExists) {
+        return 'a service already exists for this session; set_place is only allowed before booking'
+      }
       if (
         facts.toolPlaceIds.includes(action.placeId) ||
         facts.pendingCandidateIds.includes(action.placeId)
@@ -97,6 +104,9 @@ function rejectionReason(
     }
 
     case 'create_service': {
+      if (facts.serviceExists) {
+        return 'a service already exists for this session'
+      }
       const missing: string[] = []
       if (!running.clientExists) missing.push('no client set')
       if (!running.placeConfirmed) missing.push('no confirmed place')
@@ -123,7 +133,13 @@ function rejectionReason(
       return null
     }
 
-    case 'set_comment':
+    case 'set_comment': {
+      if (facts.serviceExists) {
+        return 'a service already exists for this session; set_comment is only allowed before booking'
+      }
+      return null
+    }
+
     case 'escalate_support':
       return null
   }

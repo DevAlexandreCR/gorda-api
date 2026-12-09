@@ -707,6 +707,122 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     )
     expect(onSession.status).toBe('SERVICE_IN_PROGRESS')
   })
+
+  // chatbot-agent-conversation spec, "Bounded place-search tool calling", scenario
+  // "Not offered once a service exists" / design D6 ("After booking the agent
+  // cannot book"): toolsForTurn withholds search_place once the session has left
+  // BOOKING, so a place-shaped utterance in REQUESTING_SERVICE never triggers a
+  // search or a candidate list.
+  it('9) no place search runs and no candidate list is sent once a service exists', async () => {
+    const session = buildSession({
+      status: 'REQUESTING_SERVICE',
+      service_id: 'service-1',
+      place: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+    })
+    storeState.client = { id: 'client-1', name: 'Ana', phone: '+573001234567', photoUrl: '' }
+    storeState.service = {
+      id: 'service-1',
+      status: 'pending',
+      driver_id: null,
+      vehicle: null,
+      created_at: Math.floor(Date.now() / 1000) - 60,
+      metadata: {},
+      client_id: '573001234567',
+      wp_client_id: 'wp-1',
+      start_loc: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+      end_loc: null,
+      phone: '+573001234567',
+      name: 'Ana',
+      comment: null,
+      amount: null,
+    }
+    storeState.serviceMissing = false
+
+    mockCreateResponse.mockResolvedValueOnce(
+      finalResult('Tu servicio ya está en camino, ya casi llega tu conductor.', [])
+    )
+
+    await turn(session, textMessage('msg-1', 'estoy por la sabrosura'))
+
+    expect(mockFindPlacesWithSuggestions).not.toHaveBeenCalled()
+
+    const request = mockCreateResponse.mock.calls[0][0] as { tools: unknown[] }
+    expect(request.tools).toEqual([])
+
+    expect(session.sendMessage).toHaveBeenCalledTimes(1)
+    expect(session.sendMessage.mock.calls[0][0].interactive).toBeNull()
+    expect(session.status).toBe('REQUESTING_SERVICE')
+  })
+
+  // chatbot-agent-conversation spec, "Action vocabulary and deterministic
+  // validation", scenario "Second creation rejected" / design D6: create_service
+  // (and set_place) are rejected once a service already exists, so the
+  // regeneration still cannot create a second one.
+  it('10) second creation rejected: create_service in REQUESTING_SERVICE is rejected and no second service is created', async () => {
+    const session = buildSession({
+      status: 'REQUESTING_SERVICE',
+      service_id: 'service-1',
+      place: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+    })
+    storeState.client = { id: 'client-1', name: 'Ana', phone: '+573001234567', photoUrl: '' }
+    storeState.service = {
+      id: 'service-1',
+      status: 'pending',
+      driver_id: null,
+      vehicle: null,
+      created_at: Math.floor(Date.now() / 1000) - 60,
+      metadata: {},
+      client_id: '573001234567',
+      wp_client_id: 'wp-1',
+      start_loc: {
+        id: 'place-1',
+        name: 'Campanario',
+        lat: 2.44,
+        lng: -76.6,
+        location: null,
+        cityId: 'popayan',
+      },
+      end_loc: null,
+      phone: '+573001234567',
+      name: 'Ana',
+      comment: null,
+      amount: null,
+    }
+    storeState.serviceMissing = false
+
+    mockCreateResponse
+      .mockResolvedValueOnce(finalResult('¡Listo, ya pedí otro taxi!', [createServiceAction()]))
+      .mockResolvedValueOnce(finalResult('Tu servicio ya está en camino.', []))
+
+    await turn(session, textMessage('msg-1', 'pide otro taxi ya'))
+
+    expect(mockCreateResponse).toHaveBeenCalledTimes(2)
+    expect(mockServiceRepoCreate).not.toHaveBeenCalled()
+    expect(session.sendMessage).toHaveBeenCalledTimes(1)
+    expect(session.sendMessage.mock.calls[0][0].message).toBe('Tu servicio ya está en camino.')
+    expect(session.status).toBe('REQUESTING_SERVICE')
+  })
 })
 
 // Sanity check that this suite never had to fall back to ERROR_WHILE_PROCESSING /

@@ -2,6 +2,7 @@ import Session from '../../../Models/Session'
 import { SessionStatePlaceCandidate } from '../../../Types/SessionState'
 import { Store } from '../../store/Store'
 import { FunctionToolDefinition } from './OpenAIResponsesClient'
+import { AgentSessionStatus } from './AgentContextBuilder'
 
 // Bounded place-search tool calling (chatbot-agent-conversation spec,
 // "Bounded place-search tool calling"): the agent's only tool, capped by
@@ -127,10 +128,16 @@ export async function executeSearchPlace(
 }
 
 /**
- * The tools offered to the model this turn. The spec requires the tool be
- * withheld entirely (not merely discouraged in the prompt) when the merged
- * turn carries a GPS location, since the place then comes from the pin.
+ * The tools offered to the model this turn (design D6, "After booking the
+ * agent cannot book"). The spec requires the tool be withheld entirely (not
+ * merely discouraged in the prompt), both once a service exists — status is
+ * BOOKING only while none has been created yet — and when the merged turn
+ * carries a GPS location, since the place then comes from the pin either way.
  */
-export function toolsForTurn(currentMessageHasLocation: boolean): FunctionToolDefinition[] {
+export function toolsForTurn(
+  status: AgentSessionStatus,
+  currentMessageHasLocation: boolean
+): FunctionToolDefinition[] {
+  if (status !== 'BOOKING') return []
   return currentMessageHasLocation ? [] : [searchPlaceTool]
 }

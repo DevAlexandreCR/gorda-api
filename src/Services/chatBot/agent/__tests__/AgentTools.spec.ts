@@ -23,11 +23,22 @@ function buildMockSession(): { setState: jest.Mock } {
 
 describe('toolsForTurn', () => {
   it('returns no tools when the merged turn carries a GPS location', () => {
-    expect(toolsForTurn(true)).toEqual([])
+    expect(toolsForTurn('BOOKING', true)).toEqual([])
   })
 
-  it('offers search_place when the merged turn has no location', () => {
-    expect(toolsForTurn(false)).toEqual([searchPlaceTool])
+  it('offers search_place when the merged turn has no location and the session is BOOKING', () => {
+    expect(toolsForTurn('BOOKING', false)).toEqual([searchPlaceTool])
+  })
+
+  // chatbot-agent-conversation spec, "Bounded place-search tool calling": "The tool
+  // SHALL be offered only while the session is in BOOKING" / design D6 ("After
+  // booking the agent cannot book") / scenario "Not offered once a service exists".
+  it('returns no tools once a service exists (session in REQUESTING_SERVICE), even with no location', () => {
+    expect(toolsForTurn('REQUESTING_SERVICE', false)).toEqual([])
+  })
+
+  it('returns no tools while a service is in progress (session in SERVICE_IN_PROGRESS)', () => {
+    expect(toolsForTurn('SERVICE_IN_PROGRESS', false)).toEqual([])
   })
 })
 
