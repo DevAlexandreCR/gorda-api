@@ -272,7 +272,11 @@ describe('DeterministicHandlers', () => {
   // assistant-line "Cancel while searching"/"Conjugated cancel" coverage.
   describe('handleRequestingServiceMessage (assistant line only)', () => {
     describe('Optional note after creation', () => {
-      it('appends a requirement-button reply to the service comment (spec: "Requirement button")', async () => {
+      // Fix F8: a note (button reply or free text alike) is appended and gets NO
+      // reply — the ask-for-cancel-while-searching message used to be sent after
+      // every append, which answered a requirement tap or a reference note as if
+      // it were a question.
+      it('appends a requirement-button reply to the service comment and sends no reply (spec: "Requirement button")', async () => {
         const session = buildSession('svc-1')
 
         await handleRequestingServiceMessage(
@@ -282,9 +286,10 @@ describe('DeterministicHandlers', () => {
         )
 
         expect(ServiceRepository.appendComment).toHaveBeenCalledWith('svc-1', 'Mascota')
+        expect(mockSendMessage).not.toHaveBeenCalled()
       })
 
-      it('appends free reference text to the service comment (spec: "Reference text")', async () => {
+      it('appends free reference text to the service comment and sends no reply (spec: "Reference text")', async () => {
         const session = buildSession('svc-1')
 
         await handleRequestingServiceMessage(
@@ -294,10 +299,24 @@ describe('DeterministicHandlers', () => {
         )
 
         expect(ServiceRepository.appendComment).toHaveBeenCalledWith('svc-1', 'casa esquinera')
-        expect(mockSendMessage).toHaveBeenCalledTimes(1)
-        expect(mockSendMessage.mock.calls[0][0].id).toBe(
-          MessagesEnum.ASK_FOR_CANCEL_WHILE_FIND_DRIVER
+        expect(mockSendMessage).not.toHaveBeenCalled()
+      })
+
+      // Fix F8: appendComment reaching the design D6 bound (max notes / max length)
+      // reports `committed: false` — the text is still treated as a note (no reply),
+      // not promoted into a question.
+      it('still sends no reply when appendComment reports the note was not committed (bound reached)', async () => {
+        ;(ServiceRepository.appendComment as jest.Mock).mockResolvedValue(false)
+        const session = buildSession('svc-1')
+
+        await handleRequestingServiceMessage(
+          session as any,
+          textMessage('otra nota mas'),
+          mockSendMessage
         )
+
+        expect(ServiceRepository.appendComment).toHaveBeenCalledWith('svc-1', 'otra nota mas')
+        expect(mockSendMessage).not.toHaveBeenCalled()
       })
 
       it('leaves the comment unchanged and sends no reply for a declining answer (spec: "Declining answer")', async () => {
@@ -322,6 +341,44 @@ describe('DeterministicHandlers', () => {
         expect(mockSendMessage).not.toHaveBeenCalled()
       })
 
+      // Fix F8: broadened decline set, matched as a whole message after
+      // normalization (case, accents, punctuation, collapsed whitespace).
+      it.each([
+        'no gracias',
+        'Ninguno.',
+        'así está bien',
+        'así está bien gracias',
+        'NADA',
+        'no nada',
+        'no ninguna',
+        'no ninguno',
+      ])('also recognizes "%s" as a declining answer (fix F8)', async (text) => {
+        const session = buildSession('svc-1')
+
+        await handleRequestingServiceMessage(session as any, textMessage(text), mockSendMessage)
+
+        expect(ServiceRepository.appendComment).not.toHaveBeenCalled()
+        expect(mockSendMessage).not.toHaveBeenCalled()
+      })
+
+      // Fix F8: a decline is a WHOLE-message match — this text contains "no" as a
+      // word but is not itself one of the short declines, so it is still a note.
+      it('does not treat a longer sentence merely containing "no" as a declining answer', async () => {
+        const session = buildSession('svc-1')
+
+        await handleRequestingServiceMessage(
+          session as any,
+          textMessage('no, pero gracias por preguntar'),
+          mockSendMessage
+        )
+
+        expect(ServiceRepository.appendComment).toHaveBeenCalledWith(
+          'svc-1',
+          'no, pero gracias por preguntar'
+        )
+        expect(mockSendMessage).not.toHaveBeenCalled()
+      })
+
       it('does not treat a question as a note, but still sends the waiting prompt', async () => {
         const session = buildSession('svc-1')
 
@@ -335,7 +392,10 @@ describe('DeterministicHandlers', () => {
         expect(mockSendMessage).toHaveBeenCalledTimes(1)
       })
 
-      it('does not treat courtesy chatter as a note, but still sends the waiting prompt', async () => {
+      // Fix F8: courtesy chatter is neither a note nor a question — it must get NO
+      // reply, same as a declining answer. Before this fix it fell into the same
+      // "not noteworthy" bucket as a question and incorrectly got the waiting prompt.
+      it('does not treat courtesy chatter as a note, and sends no reply (fix F8)', async () => {
         const session = buildSession('svc-1')
 
         await handleRequestingServiceMessage(
@@ -345,7 +405,7 @@ describe('DeterministicHandlers', () => {
         )
 
         expect(ServiceRepository.appendComment).not.toHaveBeenCalled()
-        expect(mockSendMessage).toHaveBeenCalledTimes(1)
+        expect(mockSendMessage).not.toHaveBeenCalled()
       })
 
       // Design D10: "A second pin while a service is active is ignored."
@@ -369,7 +429,12 @@ describe('DeterministicHandlers', () => {
         expect(mockSendMessage).not.toHaveBeenCalled()
       })
 
-      it('does not append a note when the session has no bound service', async () => {
+      // Fix F8: a note-shaped text still gets no reply even in this defensive
+      // edge case (a REQUESTING_SERVICE session always has a bound service id in
+      // practice, per this function's own doc comment) — classifying the text as
+      // a note is what suppresses the reply, independent of whether appendComment
+      // could actually be called.
+      it('does not append a note when the session has no bound service, and still sends no reply', async () => {
         const session = buildSession(null)
 
         await handleRequestingServiceMessage(
@@ -379,7 +444,7 @@ describe('DeterministicHandlers', () => {
         )
 
         expect(ServiceRepository.appendComment).not.toHaveBeenCalled()
-        expect(mockSendMessage).toHaveBeenCalledTimes(1)
+        expect(mockSendMessage).not.toHaveBeenCalled()
       })
     })
 
