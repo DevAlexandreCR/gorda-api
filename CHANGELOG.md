@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `ServiceRepository.requeueIfPending` (same conditional-transaction shape as `cancelIfActive`) only bumps `created_at` while the service is still `pending`; `insistService` now reports whether the requeue committed and sends `INSISTING` only then, and `ServiceActionExecutor`'s INSIST branch falls through to the re-book-ticket path whenever it didn't — a queued INSIST tap can no longer bump or re-announce a service that already reached a terminal status.
+- `cancelService` now reports whether `cancelIfActive` actually committed the cancellation; `AgentExecutor`'s `cancel_service` action reports `sessionEnded` only when it did, instead of unconditionally claiming the session ended for a service that was already terminal.
 
 ### Removed
 

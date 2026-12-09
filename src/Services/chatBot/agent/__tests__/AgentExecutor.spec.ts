@@ -449,7 +449,8 @@ describe('AgentExecutor.executeAgentActions', () => {
   // model's own reply for both, and report sessionEnded only for cancel_service —
   // the signal AgentTurn uses to skip the reply send entirely instead of hitting
   // the retired DiscardedTurnError('completed') bug (design D8 context).
-  it('cancel_service: delegates to DeterministicHandlers.cancelService, suppresses the reply and reports sessionEnded', async () => {
+  it('cancel_service: delegates to DeterministicHandlers.cancelService, suppresses the reply and reports sessionEnded when it commits', async () => {
+    mockCancelService.mockResolvedValue(true)
     const session = buildSession()
     const ctx = buildCtx()
 
@@ -464,6 +465,29 @@ describe('AgentExecutor.executeAgentActions', () => {
       executed: ['cancel_service'],
       suppressReply: true,
       sessionEnded: true,
+    })
+  })
+
+  // Fix (validator finding L2): cancelService now reports whether cancelIfActive
+  // actually committed (e.g. the service already reached a terminal status by the
+  // time this turn ran). sessionEnded must not be reported when it didn't — the
+  // session was never actually completed, so AgentTurn must not skip the reply
+  // send on its account.
+  it('cancel_service: still suppresses the reply, but does not report sessionEnded when cancelService does not commit', async () => {
+    mockCancelService.mockResolvedValue(false)
+    const session = buildSession()
+    const ctx = buildCtx()
+
+    const result = await executeAgentActions(
+      session as any,
+      [{ type: 'cancel_service' }] as AgentAction[],
+      ctx
+    )
+
+    expect(mockCancelService).toHaveBeenCalledWith(session.service_id, session)
+    expect(result).toEqual({
+      executed: ['cancel_service'],
+      suppressReply: true,
     })
   })
 

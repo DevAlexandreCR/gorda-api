@@ -153,20 +153,22 @@ describe('DeterministicHandlers', () => {
   })
 
   describe('cancelService', () => {
-    it('cancels the active service and completes the session', async () => {
+    it('cancels the active service, completes the session and reports committed', async () => {
       const session = buildSession('svc-1')
 
-      await cancelService(session.service_id, session as any)
+      const canceled = await cancelService(session.service_id, session as any)
 
+      expect(canceled).toBe(true)
       expect(ServiceRepository.cancelIfActive).toHaveBeenCalledWith('svc-1')
       expect(session.setStatus).toHaveBeenCalledWith('completed')
     })
 
-    it('does nothing when there is no active service', async () => {
+    it('does nothing and reports not committed when there is no active service', async () => {
       const session = buildSession(null)
 
-      await cancelService(session.service_id, session as any)
+      const canceled = await cancelService(session.service_id, session as any)
 
+      expect(canceled).toBe(false)
       expect(ServiceRepository.cancelIfActive).not.toHaveBeenCalled()
       expect(session.setStatus).not.toHaveBeenCalled()
     })
@@ -174,8 +176,9 @@ describe('DeterministicHandlers', () => {
     // Design D9/D13 (task 7.2): the service-action step (task 7.4) resolves a
     // service id without necessarily having a session to go with it.
     it('cancels the service without a session, and does not try to complete one', async () => {
-      await cancelService('svc-1')
+      const canceled = await cancelService('svc-1')
 
+      expect(canceled).toBe(true)
       expect(ServiceRepository.cancelIfActive).toHaveBeenCalledWith('svc-1')
     })
 
@@ -183,12 +186,17 @@ describe('DeterministicHandlers', () => {
     // (e.g. `terminated`) must not overwrite it with `canceled` — the conditional
     // update's transaction aborts with no commit, and the session must not be
     // completed on its behalf either.
-    it('does not complete the session when the conditional cancel does not commit (service already terminal)', async () => {
+    //
+    // Fix (validator finding L2): and the function must report that back
+    // (`committed: false`), so a caller keying other turn-ending behavior off it
+    // (AgentExecutor's sessionEnded) doesn't act as if the cancellation happened.
+    it('does not complete the session and reports not committed when the conditional cancel does not commit (service already terminal)', async () => {
       ;(ServiceRepository.cancelIfActive as jest.Mock).mockResolvedValue(false)
       const session = buildSession('svc-1')
 
-      await cancelService(session.service_id, session as any)
+      const canceled = await cancelService(session.service_id, session as any)
 
+      expect(canceled).toBe(false)
       expect(ServiceRepository.cancelIfActive).toHaveBeenCalledWith('svc-1')
       expect(session.setStatus).not.toHaveBeenCalled()
     })

@@ -209,7 +209,7 @@ export async function executeAgentActions(
         break
       }
 
-      case 'cancel_service':
+      case 'cancel_service': {
         // Design D8: cancel/insist turns speak only through the catalog
         // (CANCELED/INSISTING, design D13) — the model's own reply for this
         // turn must never be sent, so this action always suppresses it.
@@ -217,11 +217,18 @@ export async function executeAgentActions(
         // above), which is exactly the condition that used to make the reply
         // send downstream throw DiscardedTurnError('completed'); sessionEnded
         // tells AgentTurn to skip that send instead of attempting it.
-        await cancelService(session.service_id, session)
+        //
+        // Fix (validator finding L2): cancelService now reports whether
+        // cancelIfActive actually committed. sessionEnded is only set when it
+        // did — session.setStatus(COMPLETED) only runs on a commit too, so
+        // this keeps sessionEnded in sync with whether the session was
+        // actually completed, instead of claiming it unconditionally.
+        const canceled = await cancelService(session.service_id, session)
         executed.push(action.type)
         suppressReply = true
-        sessionEnded = true
+        if (canceled) sessionEnded = true
         break
+      }
 
       case 'insist_service':
         // Design D8: same reply suppression as cancel_service — INSISTING is

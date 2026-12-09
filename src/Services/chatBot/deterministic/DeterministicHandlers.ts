@@ -63,17 +63,23 @@ export function isInsistMessage(message: WpMessage): boolean {
  * service already reached a terminal status (e.g. `terminated`) can never
  * overwrite it with `canceled`. The session is completed only when the
  * conditional update actually committed.
+ *
+ * Fix (validator finding L2): returns whether the cancellation actually
+ * committed, so callers that key other turn-ending behavior off this (e.g.
+ * `AgentExecutor`'s `sessionEnded`) don't act as if the service was canceled
+ * when `cancelIfActive` silently no-opped.
  */
 export async function cancelService(
   serviceId: string | null,
   session?: Session,
   sendMessage?: SendMessage
-): Promise<void> {
-  if (!serviceId) return
+): Promise<boolean> {
+  if (!serviceId) return false
   const canceled = await ServiceRepository.cancelIfActive(serviceId)
   if (canceled && session) {
     await session.setStatus(Session.STATUS_COMPLETED)
   }
+  return canceled
 }
 
 /**
