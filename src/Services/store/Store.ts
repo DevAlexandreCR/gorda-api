@@ -368,14 +368,6 @@ export class Store {
     return country
   }
 
-  async findPlaceByName(placeName: string, cityId?: string): Promise<PlaceInterface | null> {
-    const searchResult = await this.placeSearchRepository.searchWithSuggestions(placeName, {
-      cityId: cityId || 'popayan',
-    })
-
-    return (searchResult.candidates[0] as unknown as PlaceInterface | undefined) || null
-  }
-
   /**
    * Matches free text against the in-memory catalog (design D5, task 2.3).
    * Single consumer: `AgentTools.executeSearchPlace`.
