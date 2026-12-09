@@ -26,6 +26,13 @@ jest.mock('../assistant/LocationAssistantFlow', () => ({
   runLocationAssistantTurn: (...args: unknown[]) => runLocationAssistantTurnMock(...args),
 }))
 
+const bookPinMock = jest.fn().mockResolvedValue(null)
+const resolvePinPlaceMock = jest.fn().mockResolvedValue(null)
+jest.mock('../PinBooking', () => ({
+  bookPin: (...args: unknown[]) => bookPinMock(...args),
+  resolvePinPlace: (...args: unknown[]) => resolvePinPlaceMock(...args),
+}))
+
 const sendGatedMessageMock = jest.fn().mockResolvedValue(undefined)
 jest.mock('../TurnSupport', () => ({
   sendGatedMessage: (...args: unknown[]) => sendGatedMessageMock(...args),
@@ -76,6 +83,8 @@ function buildSession(status: string, wpClientId = 'wp-1', serviceId: string | n
     wp_client_id: wpClientId,
     chat_id: 'chat-1',
     service_id: serviceId,
+    // Only handleBookingPin's pin-plus-text branch (task 5.3) calls this.
+    setPlace: jest.fn().mockResolvedValue(undefined),
   } as unknown as import('../../../Models/Session').default
 }
 
@@ -178,18 +187,89 @@ describe('dispatchTurn: assistant line', () => {
 })
 
 describe('dispatchTurn: chatBot line, BOOKING', () => {
-  it.each(messageKinds)('%s: runs the agent turn', async (_label, build) => {
+  beforeEach(() => {
     setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+  })
+
+  it('text: runs the agent turn directly', async () => {
     const session = buildSession('BOOKING')
-    const message = build()
+    const message = textMessage()
 
     await dispatchTurn(session, message)
 
     expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
     expect(runAgentTurnMock).toHaveBeenCalledWith(session, message)
+    expect(bookPinMock).not.toHaveBeenCalled()
+    expect(resolvePinPlaceMock).not.toHaveBeenCalled()
     expect(runLocationAssistantTurnMock).not.toHaveBeenCalled()
     expect(cancelServiceMock).not.toHaveBeenCalled()
     expect(insistServiceMock).not.toHaveBeenCalled()
+  })
+
+  // Design D3 (task 5.3, spec "Pin without a name"): a pin with no other text is
+  // booked directly through the shared bookPin (PinBooking), with no model call
+  // at all — handleBookingPin never reaches runAgentTurn for this case.
+  it('pin with no text: books through bookPin, never calls the agent', async () => {
+    const session = buildSession('BOOKING')
+    const message = locationMessage()
+
+    await dispatchTurn(session, message)
+
+    expect(bookPinMock).toHaveBeenCalledTimes(1)
+    expect(bookPinMock.mock.calls[0][0]).toBe(session)
+    expect(bookPinMock.mock.calls[0][1]).toEqual(message.location)
+    const sendFn = bookPinMock.mock.calls[0][2] as (m: unknown) => Promise<void>
+    await sendFn({ enabled: true } as never)
+    expect(sendGatedMessageMock).toHaveBeenCalledWith(session, { enabled: true })
+    expect(resolvePinPlaceMock).not.toHaveBeenCalled()
+    expect(runAgentTurnMock).not.toHaveBeenCalled()
+    expect(runLocationAssistantTurnMock).not.toHaveBeenCalled()
+  })
+
+  // Design D3 (task 5.3, spec "Pin plus reference in one message"): a pin with text
+  // pre-sets the place via the shared resolvePinPlace (search_place is withheld by
+  // toolsForTurn since the turn has a location) and still runs the agent, leaving
+  // set_comment to store the reference; D1's automatic booking then books.
+  it('pin with text: pre-sets the place via resolvePinPlace, then runs the agent', async () => {
+    const place = {
+      id: '',
+      name: 'Cerca de Catay',
+      lat: 4.6,
+      lng: -74.08,
+      location: null,
+      cityId: 'popayan',
+    }
+    resolvePinPlaceMock.mockResolvedValueOnce(place)
+    const session = buildSession('BOOKING')
+    const message = { ...locationMessage(), msg: 'frente a la panadería' }
+
+    await dispatchTurn(session, message)
+
+    expect(resolvePinPlaceMock).toHaveBeenCalledTimes(1)
+    expect(resolvePinPlaceMock.mock.calls[0][0]).toBe(session)
+    expect(resolvePinPlaceMock.mock.calls[0][1]).toEqual(message.location)
+    expect(session.setPlace).toHaveBeenCalledWith(place)
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
+    expect(runAgentTurnMock).toHaveBeenCalledWith(session, message)
+    expect(bookPinMock).not.toHaveBeenCalled()
+  })
+
+  // The coverage check is preserved (spec "GPS location fixes the place without
+  // search": "a pin outside the covered city ends the session with the
+  // non-covered-area message"): resolvePinPlace already sent NON_COVERED_AREA and
+  // completed the session when it returns no place, so neither the place nor the
+  // agent ever run.
+  it('pin with text outside coverage: no place resolved, the agent never runs', async () => {
+    resolvePinPlaceMock.mockResolvedValueOnce(null)
+    const session = buildSession('BOOKING')
+    const message = { ...locationMessage(), msg: 'frente a la panadería' }
+
+    await dispatchTurn(session, message)
+
+    expect(resolvePinPlaceMock).toHaveBeenCalledTimes(1)
+    expect(session.setPlace).not.toHaveBeenCalled()
+    expect(runAgentTurnMock).not.toHaveBeenCalled()
+    expect(bookPinMock).not.toHaveBeenCalled()
   })
 })
 

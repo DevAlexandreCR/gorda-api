@@ -17,9 +17,10 @@ import { AgentAction, AgentActionType } from './AgentPrompt'
 // existing repositories/helpers, then books automatically (design D1, task 5.2) once
 // every accepted action has run. GPS pin handling (design D3/D4, task 5.1/5.3) no
 // longer runs through the agent at all: `set_place_from_location` and the pending-pin
-// coverage check used to live here and are gone — a pin reaching the agent turn today
-// (pin-plus-text, before task 5.3 pre-sets the place at the dispatcher) gets no special
-// action here, same as any other turn with no matching action.
+// coverage check used to live here and are gone. A pin-plus-text turn that reaches the
+// agent today already has its place pre-set by TurnDispatcher.handleBookingPin (task
+// 5.3, PinBooking.resolvePinPlace) before this module ever runs — autoBookIfReady below
+// just sees a confirmed session.place like any other turn, with no dedicated action.
 
 export interface AgentExecutorContext {
   // Turn-gated outbound send injected by AgentTurn (task 2.8) — the same function

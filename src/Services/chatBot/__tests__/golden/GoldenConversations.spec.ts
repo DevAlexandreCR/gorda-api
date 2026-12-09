@@ -108,6 +108,10 @@ jest.mock('../../../store/Store', () => ({
 const mockPlaceRepoFindById = jest.fn(async (id: string) => storeState.placesById[id] ?? null)
 const mockHistoryCount = jest.fn(async () => 0)
 const mockHistoryListPage = jest.fn(async () => [])
+// PinPlaceResolver's catalog source (task 5.3, design D3): empty by default so a pin
+// with no nearby place resolves to the generic "Ubicación compartida" fallback,
+// independent of PIN_NEAR_METERS/PIN_FAR_METERS.
+const mockGetCatalog = jest.fn(async () => [] as Array<Record<string, unknown>>)
 
 jest.mock('../../../../Container/Container', () => ({
   __esModule: true,
@@ -117,6 +121,7 @@ jest.mock('../../../../Container/Container', () => ({
       count: mockHistoryCount,
       listPage: mockHistoryListPage,
     })),
+    getPlaceSearchRepository: jest.fn(() => ({ getCatalog: mockGetCatalog })),
   },
 }))
 
@@ -431,9 +436,20 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     expect(mockFindPlacesWithSuggestions).toHaveBeenCalledTimes(1) // no second search
     expect(session.place).toMatchObject({ id: 'p1', name: 'Torres de Cataluña' })
     expect(session.state.pending_candidates).toEqual([])
-    expect(session.sendMessage).toHaveBeenCalledTimes(2)
-    expect(session.sendMessage.mock.calls[1][0].message).toBe('Perfecto, Torres de Cataluña.')
-    expect(session.status).toBe('BOOKING')
+
+    // Design D1 (task 5.2, "the backend books; the model only proposes"): once the
+    // place is confirmed with no service yet and no escalation, AgentExecutor books
+    // automatically and suppresses the reply — the model's "Perfecto, Torres de
+    // Cataluña." text never reaches the customer, only the SERVICE_CREATED catalog
+    // message (sent by the RTDB-driven path, out of this turn's scope) confirms, same
+    // as scenario 1's single-turn booking. `session.sendMessage` therefore still
+    // shows only the one call from the first turn's candidate list.
+    expect(session.sendMessage).toHaveBeenCalledTimes(1)
+    expect(mockServiceRepoCreate).toHaveBeenCalledTimes(1)
+    const createdService = mockServiceRepoCreate.mock.calls[0][0] as any
+    expect(createdService.start_loc).toMatchObject({ id: 'p1', name: 'Torres de Cataluña' })
+    expect(session.status).toBe('REQUESTING_SERVICE')
+    expect(session.service_id).toBe('service-1')
   })
 
   it('2b) stale pending candidates: a non-matching answer triggers a fresh search (design D5)', async () => {
@@ -480,25 +496,72 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     expect(session.status).toBe('BOOKING')
   })
 
-  it('3) GPS pin: no special agent action runs (pin handling moves to the dispatcher, task 5.3); the turn completes without crashing', async () => {
+  // Spec "GPS location fixes the place without search", scenario "Pin plus reference
+  // in one message" (design D3, task 5.3): TurnDispatcher.handleBookingPin resolves
+  // the place from the pin itself — through the shared PinBooking/PinPlaceResolver,
+  // with no place search — and pre-sets it before the agent runs. search_place stays
+  // withheld (toolsForTurn, a location this turn), so the only meaningful action left
+  // is set_comment, storing the reference; D1's automatic booking (task 5.2) then
+  // books in the same turn, same as scenario 1's single-turn booking.
+  it('3) GPS pin plus reference: the place comes from the pin, the reference becomes the comment, and the service books automatically', async () => {
     const session = buildSession()
 
-    mockCreateResponse.mockResolvedValueOnce(
-      finalResult('¿Me confirmas el lugar donde te recogemos?', [])
-    )
+    mockCreateResponse.mockResolvedValueOnce(finalResult('', [setComment('frente a la panadería')]))
 
     await turn(session, locationMessage('msg-1', 2.44, -76.6, 'frente a la panadería'))
 
-    // search_place is still withheld on a location turn (toolsForTurn), and — with
-    // `set_place_from_location` removed (design D3/D4) — nothing else resolves the pin
-    // here either: this is simply an ordinary turn with no matching place action.
     expect(mockFindPlacesWithSuggestions).not.toHaveBeenCalled()
+    expect(session.place).toMatchObject({
+      name: 'Ubicación compartida',
+      lat: 2.44,
+      lng: -76.6,
+    })
+    expect(session.state.comment).toBe('frente a la panadería')
+
+    // D1 auto-booking (task 5.2): the place is confirmed and no service exists yet, so
+    // the backend books automatically and suppresses the reply — only the
+    // SERVICE_CREATED catalog message (out of this turn's scope) confirms.
+    expect(session.sendMessage).not.toHaveBeenCalled()
+    expect(mockServiceRepoCreate).toHaveBeenCalledTimes(1)
+    const createdService = mockServiceRepoCreate.mock.calls[0][0] as any
+    expect(createdService.comment).toBe('frente a la panadería')
+    expect(createdService.start_loc).toMatchObject({ name: 'Ubicación compartida' })
+    expect(session.status).toBe('REQUESTING_SERVICE')
+    expect(session.service_id).toBe('service-1')
+  })
+
+  // Spec "GPS location fixes the place without search", scenario "Pin without a
+  // name": a pin with no other text never reaches the agent at all — TurnDispatcher
+  // books it directly through the shared PinBooking.
+  it('3b) GPS pin without a name: books at once with no model call', async () => {
+    const session = buildSession()
+
+    await turn(session, locationMessage('msg-1', 2.44, -76.6))
+
+    expect(mockCreateResponse).not.toHaveBeenCalled()
+    expect(mockFindPlacesWithSuggestions).not.toHaveBeenCalled()
+    expect(session.place).toMatchObject({ name: 'Ubicación compartida', lat: 2.44, lng: -76.6 })
+    expect(session.sendMessage).not.toHaveBeenCalled()
+    expect(mockServiceRepoCreate).toHaveBeenCalledTimes(1)
+    expect(session.status).toBe('REQUESTING_SERVICE')
+    expect(session.service_id).toBe('service-1')
+  })
+
+  // The existing coverage check is preserved (design D3): a pin outside the covered
+  // city ends the session with NON_COVERED_AREA, whether or not it carries text, and
+  // the agent never runs.
+  it('3c) GPS pin outside the covered city: NON_COVERED_AREA is sent, the session completes, no booking and no model call', async () => {
+    mockFindCityById.mockReturnValueOnce(undefined)
+    const session = buildSession()
+
+    await turn(session, locationMessage('msg-1', 2.44, -76.6, 'frente a la panadería'))
+
+    expect(mockCreateResponse).not.toHaveBeenCalled()
     expect(session.place).toBeNull()
+    expect(mockServiceRepoCreate).not.toHaveBeenCalled()
     expect(session.sendMessage).toHaveBeenCalledTimes(1)
-    expect(session.sendMessage.mock.calls[0][0].message).toBe(
-      '¿Me confirmas el lugar donde te recogemos?'
-    )
-    expect(session.status).toBe('BOOKING')
+    expect(session.sendMessage.mock.calls[0][0].id).toBe(MessagesEnum.NON_COVERED_AREA)
+    expect(session.status).toBe('COMPLETED')
   })
 
   // chatbot-session-state spec, "Session persisted with a pending pin" (design D4,

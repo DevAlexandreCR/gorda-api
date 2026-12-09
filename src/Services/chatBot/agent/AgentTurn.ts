@@ -368,8 +368,9 @@ export async function runAgentTurn(
 
     // GPS pin handling moved out of the agent turn entirely (design D3/D4, task
     // 5.1/5.3): a location this turn no longer has a dedicated action or pending-pin
-    // storage here — a pin reaching this point (pin-plus-text, before task 5.3 pre-sets
-    // the place at the dispatcher) simply gets no special treatment.
+    // storage here — a pin reaching this point (pin-plus-text) already had its place
+    // pre-set by TurnDispatcher.handleBookingPin before runAgentTurn was even called,
+    // so it simply gets no special treatment here.
     {
       const reply = loopResult.output.reply?.trim() ?? ''
       if (!result.suppressReply && reply !== '') {

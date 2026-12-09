@@ -1,11 +1,8 @@
 import Session from '../../../Models/Session'
-import { Store } from '../../store/Store'
 import * as Messages from '../Messages'
 import { MessagesEnum } from '../MessagesEnum'
-import { bookService } from '../ServiceBooking'
 import { sendGatedMessage } from '../TurnSupport'
-import { ensureClient } from '../ClientResolution'
-import PinPlaceResolver from '../../places/PinPlaceResolver'
+import { bookPin } from '../PinBooking'
 import {
   handleInTripMessage,
   handleRequestingServiceMessage,
@@ -15,11 +12,12 @@ import { MessageTypes } from '../../whatsapp/constants/MessageTypes'
 import { ChatBotMessage } from '../../../Types/ChatBotMessage'
 
 // Deterministic, no-AI booking flow for `assistant` lines (design D10, spec
-// chatbot-assistant-location-flow): a location message runs the coverage
-// check, resolves the pin to a bookable place (PinPlaceResolver, design D3),
-// silently resolves the client (ensureClient, design D2) and books the
-// service immediately — no waiting for a name, a reference or a comment.
-// Zero model calls: this file has no dependency on the agent runtime module
+// chatbot-assistant-location-flow): a location message runs the coverage check,
+// resolves the pin to a bookable place and books the service immediately — no
+// waiting for a name, a reference or a comment — through the shared `bookPin`
+// (design D3, `PinBooking`), the same coverage-check-then-resolve-then-book
+// sequence the `chatBot` agent turn's pin handling uses (`TurnDispatcher`, task
+// 5.3). Zero model calls: this file has no dependency on the agent runtime module
 // (context builder, OpenAI client, tools, validator, executor) at all.
 //
 // Session creation on the first location message for an `assistant` line
@@ -29,16 +27,6 @@ import { ChatBotMessage } from '../../../Types/ChatBotMessage'
 
 function send(session: Session, message: ChatBotMessage): Promise<void> {
   return sendGatedMessage(session, message)
-}
-
-/**
- * Coverage check duplicated minimally from ResponseContract.findContainingPolygon
- * (design D3 precedent, also duplicated in AgentExecutor.resolveCoverageCity):
- * single-city deployment today, hardcoded to 'popayan'. Kept local so this module
- * carries no dependency on ResponseContract, which task 3.4 deletes.
- */
-function resolveCoverageCity() {
-  return Store.getInstance().findCityById('popayan') ?? null
 }
 
 /**
@@ -52,26 +40,12 @@ async function handleLocationMessage(session: Session, message: WpMessage): Prom
   const location = message.location
   if (!location) return
 
-  const city = resolveCoverageCity()
-  if (!city) {
-    await send(session, Messages.getSingleMessage(MessagesEnum.NON_COVERED_AREA))
-    await session.setStatus(Session.STATUS_COMPLETED)
-    return
-  }
+  const place = await bookPin(session, location, (m) => send(session, m))
+  if (!place) return // non-covered: NON_COVERED_AREA already sent, session completed
 
-  const place = await PinPlaceResolver.resolve(location, city.id)
-  const client = await ensureClient(session)
-
-  await session.setPlace(place)
-  await bookService(session, {
-    place,
-    client,
-    sendMessage: (m) => send(session, m),
-  })
-
-  // bookService moves the session to REQUESTING_SERVICE on success and leaves
-  // it in BOOKING (after sending ERROR_CREATING_SERVICE itself) on failure —
-  // the prompt is only for a service that now exists.
+  // bookService (inside bookPin) moves the session to REQUESTING_SERVICE on
+  // success and leaves it in BOOKING (after sending ERROR_CREATING_SERVICE
+  // itself) on failure — the prompt is only for a service that now exists.
   if (session.status === Session.STATUS_REQUESTING_SERVICE) {
     await send(session, Messages.requestingService(place.name))
   }

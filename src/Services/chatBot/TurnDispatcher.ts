@@ -1,11 +1,13 @@
 import MessageHelper from '../../Helpers/MessageHelper'
 import Session from '../../Models/Session'
 import { WpMessage } from '../../Types/WpMessage'
+import { ChatBotMessage } from '../../Types/ChatBotMessage'
 import { Store } from '../store/Store'
 import { MessageTypes } from '../whatsapp/constants/MessageTypes'
 import { runAgentTurn } from './agent/AgentTurn'
 import { runLocationAssistantTurn } from './assistant/LocationAssistantFlow'
 import { sendGatedMessage } from './TurnSupport'
+import { bookPin, resolvePinPlace } from './PinBooking'
 import { handleInTripMessage } from './deterministic/DeterministicHandlers'
 import { classifyServiceAction, ServiceAction } from './serviceActions/ServiceActionClassifier'
 import { executeServiceAction } from './serviceActions/ServiceActionExecutor'
@@ -18,6 +20,38 @@ function isSilentTurn(message: WpMessage): boolean {
     return !message.msg || MessageHelper.isCourtesyMessage(message.msg)
   }
   return message.type === MessageTypes.TEXT && MessageHelper.isCourtesyMessage(message.msg)
+}
+
+/**
+ * Design D3 ("GPS location fixes the place without search"): a GPS pin arriving on a
+ * `chatBot` line while the session is still `BOOKING` never reaches `search_place` —
+ * `toolsForTurn` already withholds that tool for any turn with a location. A pin with
+ * no other text is booked here directly, through the shared `bookPin` (`PinBooking`,
+ * also used by the `assistant` flow, task 8.1), with no model call at all (spec "Pin
+ * without a name"). A pin with text pre-sets the place with the shared coverage-check-
+ * then-resolve step (`resolvePinPlace`) and then runs the agent as usual: the model
+ * sees a confirmed place and an un-offered `search_place`, so only `set_comment` (the
+ * reference text, spec "Pin plus reference in one message") and `set_client_name`
+ * are meaningful — D1's automatic booking (`AgentExecutor.autoBookIfReady`) books
+ * once the model's actions have run. Either way the coverage check is preserved: a
+ * pin outside the covered city ends the session with `NON_COVERED_AREA` and no
+ * booking, agent call or place ever gets set.
+ */
+async function handleBookingPin(session: Session, message: WpMessage): Promise<void> {
+  const location = message.location
+  if (!location) return
+  const sendMessage = (m: ChatBotMessage) => sendGatedMessage(session, m)
+
+  if (message.msg.trim() === '') {
+    await bookPin(session, location, sendMessage)
+    return
+  }
+
+  const place = await resolvePinPlace(session, location, sendMessage)
+  if (!place) return // non-covered: NON_COVERED_AREA already sent, session completed
+
+  await session.setPlace(place)
+  await runAgentTurn(session, message)
 }
 
 /**
@@ -42,11 +76,15 @@ function isSilentTurn(message: WpMessage): boolean {
  * only courtesy or only a location is silenced the same way once a service
  * exists — in REQUESTING_SERVICE, and in SERVICE_IN_PROGRESS when
  * agentInTrip is enabled (design D7, status-agnostic: "while a service
- * exists") — without reaching the agent; SERVICE_IN_PROGRESS on a chatBot
- * line runs the agent only when agentInTrip is enabled, otherwise falls back
- * to the cancel-only deterministic handler (now mostly superseded by the D9
- * step above, kept as a harmless fallback for cancel-shaped text the
- * classifier does not recognize). Neither flag set is a no-op.
+ * exists") — without reaching the agent; a BOOKING turn on a `chatBot` line
+ * that carries a GPS location is handled by handleBookingPin (design D3, task
+ * 5.3) instead of reaching the agent directly — a pin with no other text is
+ * booked with no model call, a pin with text pre-sets the place and still
+ * runs the agent; SERVICE_IN_PROGRESS on a chatBot line runs the agent only
+ * when agentInTrip is enabled, otherwise falls back to the cancel-only
+ * deterministic handler (now mostly superseded by the D9 step above, kept as
+ * a harmless fallback for cancel-shaped text the classifier does not
+ * recognize). Neither flag set is a no-op.
  */
 export async function dispatchTurn(session: Session, message: WpMessage): Promise<void> {
   const wpClient = Store.getInstance().wpClients[session.wp_client_id]
@@ -110,6 +148,14 @@ export async function dispatchTurn(session: Session, message: WpMessage): Promis
     if (session.service_id && isSilentTurn(message)) {
       return
     }
+  }
+
+  // Design D3 (task 5.3): a BOOKING turn carrying a GPS location is booked (or
+  // pre-sets the place for the agent run below) by handleBookingPin, never
+  // reaching the fallthrough runAgentTurn call directly.
+  if (session.status === Session.STATUS_BOOKING && message.type === MessageTypes.LOCATION) {
+    await handleBookingPin(session, message)
+    return
   }
 
   // BOOKING, or REQUESTING_SERVICE not silenced above (the CANCEL/INSIST buttons
