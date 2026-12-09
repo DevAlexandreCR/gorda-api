@@ -111,6 +111,32 @@ old value as `SERVER_API_PREVIOUS_KEY`, deploy Functions with the new key, then
 remove the previous key and reload the API. Do not roll back to an Admin build
 that embeds either credential.
 
+## Troubleshooting: `TS5033 … EACCES` under `build/`
+
+`tsc` fails with `error TS5033: Could not write file '.../build/...': EACCES`
+when a file under `build/` is owned by another user — typically `root`, if the
+running PM2 process (root-owned) itself wrote there at some point. The deploy
+script now removes such files on its own before compiling (`clean_foreign_build_files`,
+right before `npm run build`): it deletes any regular file under `build/` not
+owned by the deploy user and logs how many it removed, so a routine deploy
+recovers without manual intervention.
+
+The deploy that first ships this fix can still fail once: if the old process
+writes a root-owned file again between the cleanup step and the PM2 reload
+that replaces it, that one file is left behind — the *next* deploy's cleanup
+removes it.
+
+If a whole **directory** under `build/` (not just a file) is foreign-owned,
+the script fails fast instead of trying to delete into it, since files inside
+a directory you don't own can't be unlinked. The error names the directory;
+fix it manually on the VPS as a user who can, e.g.:
+
+```bash
+sudo chown -R deploy: /var/www/gorda/api/build/<reported-path>
+```
+
+then re-run the deploy.
+
 ## 4. Roll back
 
 From **Actions → Deploy → Run workflow**, select `master` and enter the last

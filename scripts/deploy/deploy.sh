@@ -43,6 +43,34 @@ main() {
     sudo -n -H -u "$PM2_USER" -- "$PM2_BIN" "$@"
   }
 
+  foreign_build_dir() {
+    local dir="$1"
+    [[ -d "$dir" ]] || return 0
+    find "$dir" -mindepth 1 -type d ! -user "$(id -un)" -print -quit
+  }
+
+  clean_foreign_build_files() {
+    # tsc cannot overwrite a file the running (root) process rewrote as
+    # another owner, but this user owns every directory under build/ and can
+    # unlink the file itself.
+    [[ -d build ]] || return 0
+
+    local dir
+    dir="$(foreign_build_dir build)"
+    if [[ -n "$dir" ]]; then
+      printf 'Directory not owned by %s under build/: %s\n' "$(id -un)" "$dir" >&2
+      printf 'Fix: sudo chown -R %s: %s\n' "$(id -un)" "$dir" >&2
+      return 1
+    fi
+
+    local removed
+    removed="$(find build -mindepth 1 -type f ! -user "$(id -un)" -print -delete | wc -l | tr -d ' ')"
+    if (( removed > 0 )); then
+      log "Removed $removed build file(s) not owned by $(id -un)"
+    fi
+    return 0
+  }
+
   preflight() {
     local failures=() bin action
     for bin in git npm jq curl flock sudo; do
@@ -69,6 +97,11 @@ main() {
     [[ -d "$LOG_DIR" && -w "$LOG_DIR" && -x "$LOG_DIR" ]] || failures+=("log directory not writable: $LOG_DIR")
     if [[ -e "$LOG_FILE" && ! -w "$LOG_FILE" ]]; then failures+=("log file not writable: $LOG_FILE"); fi
     [[ -f "$LOCK_FILE" && -w "$LOCK_FILE" ]] || failures+=("lock file not writable: $LOCK_FILE")
+
+    local foreign_dir
+    foreign_dir="$(foreign_build_dir "$API_DIR/build")"
+    [[ -z "$foreign_dir" ]] ||
+      failures+=("directory not owned by $(id -un) under $API_DIR/build: $foreign_dir (fix: sudo chown -R $(id -un): $foreign_dir)")
 
     if (( ${#failures[@]} > 0 )); then
       printf 'preflight: %s\n' "${failures[@]}" >&2
@@ -138,6 +171,7 @@ main() {
   log "Checked out $target_sha (was $prev_sha)"
 
   npm ci --include=dev --no-audit --no-fund
+  clean_foreign_build_files
   npm run build
   npm run migrate:sql:production
   pm2_as_owner reload "$PM2_APP"
