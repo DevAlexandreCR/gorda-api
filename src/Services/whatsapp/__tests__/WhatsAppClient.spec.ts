@@ -311,12 +311,14 @@ describe('WhatsAppClient.isProcessableMsg gating on a wpNotifications-only line 
   })
 })
 
-// The courtesy filter (MessageHelper.isCourtesyMessage) must only gate the deterministic
-// `assistant` line (LocationAssistantFlow), never the agent-driven `chatBot` line, which
-// judges acknowledgment vs. new intent itself. A session is stubbed as already existing so
+// Once a session is active, the courtesy filter (MessageHelper.isCourtesyMessage) still
+// gates the deterministic `assistant` line (LocationAssistantFlow), but not the
+// agent-driven `chatBot` line: TurnDispatcher judges acknowledgment vs. new intent itself
+// mid-conversation (design D7). A session is stubbed as already existing so
 // isMessageTypeSupported passes TEXT through uniformly on both line kinds, isolating the
-// courtesy branch under test from the rest of isProcessableMsg's fallback logic.
-describe('WhatsAppClient.isProcessableMsg courtesy-filter scoping to the assistant line only', () => {
+// courtesy branch under test from the rest of isProcessableMsg's fallback logic. See the
+// "no session active" describe block below (task 6.2) for the chatBot-line courtesy gate.
+describe('WhatsAppClient.isProcessableMsg courtesy-filter scoping to the assistant line, with an active session', () => {
   const findSessionByChatId = jest.fn().mockReturnValue({ chat_id: '573001234567@c.us' })
 
   it('a pure-courtesy TEXT message is processable on a chatBot line', () => {
@@ -361,6 +363,43 @@ describe('WhatsAppClient.isProcessableMsg courtesy-filter scoping to the assista
       type: MessageTypes.TEXT,
       body: 'Necesito un taxi en el centro por favor',
     })
+
+    expect(whatsAppClient.isProcessableMsg(msg)).toBe(true)
+  })
+})
+
+// Task 6.2 (design D7, spec: chatbot-agent-conversation, "Courtesy after a finished
+// service"): on a `chatBot` line, the courtesy filter now also applies before any session
+// exists, so a stray "gracias" after a finished ride does not open a new session.
+// findSessionByChatId defaults to returning no session (buildClient's default). The spec
+// scenario's literal example "Muchas gracias" is only recognized as courtesy once task 6.1
+// extends MessageHelper's courtesy term list (currently "muchas gracias" doesn't match any
+// single- or two-token term, nor its fuzzy-similarity threshold against "gracias"); this
+// test uses "Gracias" alone, which the existing term list already covers, to isolate the
+// WhatsAppClient-level gate under test here from the term-list scope of task 6.1.
+describe('WhatsAppClient.isProcessableMsg courtesy filter on a chatBot line with no active session (task 6.2)', () => {
+  it('"Gracias" after a finished service is NOT processable (no session is opened)', () => {
+    const { whatsAppClient, chatBot } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: 'Gracias' })
+
+    expect(whatsAppClient.isProcessableMsg(msg)).toBe(false)
+    expect(chatBot.findSessionByChatId).toHaveBeenCalledWith(msg.from)
+  })
+
+  it('"Hola" with no active session still starts a session (is processable)', () => {
+    const { whatsAppClient } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: 'Hola' })
+
+    expect(whatsAppClient.isProcessableMsg(msg)).toBe(true)
+  })
+
+  it('a pure-courtesy TEXT message IS still processable on a chatBot line once a session exists', () => {
+    const findSessionByChatId = jest.fn().mockReturnValue({ chat_id: '573001234567@c.us' })
+    const { whatsAppClient } = buildClient(
+      { chatBot: true, assistant: false },
+      { findSessionByChatId }
+    )
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: 'Gracias' })
 
     expect(whatsAppClient.isProcessableMsg(msg)).toBe(true)
   })

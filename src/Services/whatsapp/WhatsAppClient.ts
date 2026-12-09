@@ -347,12 +347,9 @@ export class WhatsAppClient {
     // Reject stickers outright
     if (msg.type == MessageTypes.STICKER) return false
 
-    // The courtesy filter only applies to the deterministic `assistant` line
-    // (LocationAssistantFlow: pin -> reference name -> comment). That flow is rigid and
-    // would swallow a stray "gracias" as the reference or the comment. On the agent-driven
-    // `chatBot` line, the model itself judges acknowledgment vs. new intent, and
-    // TurnDispatcher already no-ops SUPPORT/COMPLETED sessions, so the "thanks after a
-    // finished service" case this filter was written for is covered there regardless.
+    // The unconditional courtesy filter only applies to the deterministic `assistant`
+    // line (LocationAssistantFlow: pin -> reference name -> comment). That flow is rigid
+    // and would swallow a stray "gracias" as the reference or the comment, even mid-flow.
     if (
       this.wpClient.assistant &&
       msg.type == MessageTypes.TEXT &&
@@ -361,6 +358,19 @@ export class WhatsAppClient {
       return false
 
     const session = this.chatBot.findSessionByChatId(msg.from)
+
+    // On the agent-driven `chatBot` line, once a session exists TurnDispatcher itself
+    // judges acknowledgment vs. new intent (design D7). Before any session exists, apply
+    // the same courtesy filter as the assistant line, so "gracias" after a finished ride
+    // does not open a new session.
+    if (
+      this.wpClient.chatBot &&
+      !session &&
+      msg.type == MessageTypes.TEXT &&
+      MessageHelper.isCourtesyMessage(msg.body)
+    )
+      return false
+
     if (session && this.isMessageTypeSupported(msg.type)) return true
     if (this.wpClient.assistant) return msg.type === MessageTypes.LOCATION
     if (this.wpClient.chatBot) {
