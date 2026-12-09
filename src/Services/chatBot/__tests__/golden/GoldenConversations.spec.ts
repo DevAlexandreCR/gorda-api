@@ -149,6 +149,15 @@ jest.mock('../../../../Repositories/ServiceRepository', () => ({
   create: (...args: unknown[]) => mockServiceRepoCreate(...args),
   updateStatus: (...args: unknown[]) => mockServiceRepoUpdateStatus(...args),
   appendComment: (...args: unknown[]) => mockServiceRepoAppendComment(...args),
+  // Fix F4: cancelService now goes through this conditional update instead of
+  // Service.cancel()/updateStatus directly. These golden scenarios never exercise
+  // the terminal-status guard itself (ServiceRepository.spec.ts covers that), so
+  // this test double just mirrors the pre-fix unconditional write through the same
+  // mockServiceRepoUpdateStatus spy the cancel scenario already asserts against.
+  cancelIfActive: async (serviceId: string) => {
+    await mockServiceRepoUpdateStatus(serviceId, 'canceled')
+    return true
+  },
 }))
 
 const mockSessionRepoAddMsg = jest.fn(async (..._args: unknown[]) => undefined)

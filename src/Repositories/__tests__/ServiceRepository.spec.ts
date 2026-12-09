@@ -309,3 +309,62 @@ describe('ServiceRepository.appendComment (task 5.5, design D6)', () => {
     expect((Database as any).__getNodeValue('svc-1/comment')).toBe('nota')
   })
 })
+
+// Fix F4: a turn in flight when the service already reached a terminal status must
+// not overwrite it with `canceled`. The transaction's update function reads the live
+// `status` value and only commits `canceled` over `pending`/`in_progress`.
+describe('ServiceRepository.cancelIfActive (fix F4)', () => {
+  beforeEach(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__clearNodeValues()
+  })
+
+  it('cancels a pending service and reports the write committed', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-1/status', 'pending')
+
+    const canceled = await ServiceRepository.cancelIfActive('svc-1')
+
+    expect(canceled).toBe(true)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((Database as any).__getNodeValue('svc-1/status')).toBe('canceled')
+  })
+
+  it('cancels an in_progress service and reports the write committed', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-1/status', 'in_progress')
+
+    const canceled = await ServiceRepository.cancelIfActive('svc-1')
+
+    expect(canceled).toBe(true)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((Database as any).__getNodeValue('svc-1/status')).toBe('canceled')
+  })
+
+  // The regression finding F4 fixes: a terminated service must not be overwritten.
+  it('does not overwrite a terminated service, and reports the write did not commit', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-1/status', 'terminated')
+
+    const canceled = await ServiceRepository.cancelIfActive('svc-1')
+
+    expect(canceled).toBe(false)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((Database as any).__getNodeValue('svc-1/status')).toBe('terminated')
+  })
+
+  it('does not overwrite an already-canceled service, and reports the write did not commit', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-1/status', 'canceled')
+
+    const canceled = await ServiceRepository.cancelIfActive('svc-1')
+
+    expect(canceled).toBe(false)
+  })
+
+  it('does not commit when the service does not exist (no status value at all)', async () => {
+    const canceled = await ServiceRepository.cancelIfActive('svc-missing')
+
+    expect(canceled).toBe(false)
+  })
+})

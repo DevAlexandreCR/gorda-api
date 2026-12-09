@@ -6,22 +6,21 @@ jest.mock('../../../../Models/Session', () => ({
   default: { STATUS_COMPLETED: 'completed' },
 }))
 
-const cancelMock = jest.fn().mockResolvedValue(undefined)
 jest.mock('../../../../Models/Service', () => ({
   __esModule: true,
   default: class MockService {
     id?: string
     created_at?: number
     status?: string
-    cancel() {
-      return cancelMock()
-    }
   },
 }))
 
 jest.mock('../../../../Repositories/ServiceRepository', () => ({
   findServiceById: jest.fn(),
   appendComment: jest.fn(),
+  // Fix F4: the conditional status update cancelService now goes through
+  // instead of an unconditional Service.cancel().
+  cancelIfActive: jest.fn(),
 }))
 
 jest.mock('../../../firebase/Database', () => ({
@@ -131,6 +130,7 @@ describe('DeterministicHandlers', () => {
       status: 'pending',
     })
     ;(ServiceRepository.appendComment as jest.Mock).mockResolvedValue(true)
+    ;(ServiceRepository.cancelIfActive as jest.Mock).mockResolvedValue(true)
     ;(Database.dbServices as jest.Mock).mockReturnValue({
       child: jest.fn().mockReturnValue({ update: jest.fn().mockResolvedValue(undefined) }),
     })
@@ -175,8 +175,7 @@ describe('DeterministicHandlers', () => {
 
       await cancelService(session.service_id, session as any)
 
-      expect(ServiceRepository.findServiceById).toHaveBeenCalledWith('svc-1')
-      expect(cancelMock).toHaveBeenCalledTimes(1)
+      expect(ServiceRepository.cancelIfActive).toHaveBeenCalledWith('svc-1')
       expect(session.setStatus).toHaveBeenCalledWith('completed')
     })
 
@@ -185,8 +184,7 @@ describe('DeterministicHandlers', () => {
 
       await cancelService(session.service_id, session as any)
 
-      expect(ServiceRepository.findServiceById).not.toHaveBeenCalled()
-      expect(cancelMock).not.toHaveBeenCalled()
+      expect(ServiceRepository.cancelIfActive).not.toHaveBeenCalled()
       expect(session.setStatus).not.toHaveBeenCalled()
     })
 
@@ -195,8 +193,21 @@ describe('DeterministicHandlers', () => {
     it('cancels the service without a session, and does not try to complete one', async () => {
       await cancelService('svc-1')
 
-      expect(ServiceRepository.findServiceById).toHaveBeenCalledWith('svc-1')
-      expect(cancelMock).toHaveBeenCalledTimes(1)
+      expect(ServiceRepository.cancelIfActive).toHaveBeenCalledWith('svc-1')
+    })
+
+    // Fix F4: a turn in flight when the service already reached a terminal status
+    // (e.g. `terminated`) must not overwrite it with `canceled` — the conditional
+    // update's transaction aborts with no commit, and the session must not be
+    // completed on its behalf either.
+    it('does not complete the session when the conditional cancel does not commit (service already terminal)', async () => {
+      ;(ServiceRepository.cancelIfActive as jest.Mock).mockResolvedValue(false)
+      const session = buildSession('svc-1')
+
+      await cancelService(session.service_id, session as any)
+
+      expect(ServiceRepository.cancelIfActive).toHaveBeenCalledWith('svc-1')
+      expect(session.setStatus).not.toHaveBeenCalled()
     })
   })
 
@@ -382,7 +393,7 @@ describe('DeterministicHandlers', () => {
           mockSendMessage
         )
 
-        expect(cancelMock).not.toHaveBeenCalled()
+        expect(ServiceRepository.cancelIfActive).not.toHaveBeenCalled()
         expect(mockSendMessage).toHaveBeenCalledTimes(1)
         expect(mockSendMessage.mock.calls[0][0].id).toBe(
           MessagesEnum.ASK_FOR_CANCEL_WHILE_FIND_DRIVER
@@ -428,7 +439,7 @@ describe('DeterministicHandlers', () => {
 
       await handleInTripMessage(session as any, textMessage('cancelar'))
 
-      expect(cancelMock).toHaveBeenCalledTimes(1)
+      expect(ServiceRepository.cancelIfActive).toHaveBeenCalledWith('svc-1')
       expect(session.setStatus).toHaveBeenCalledWith('completed')
     })
 
@@ -437,7 +448,7 @@ describe('DeterministicHandlers', () => {
 
       await handleInTripMessage(session as any, buttonMessage('CANCEL'))
 
-      expect(cancelMock).toHaveBeenCalledTimes(1)
+      expect(ServiceRepository.cancelIfActive).toHaveBeenCalledWith('svc-1')
     })
 
     it('produces no reply and no side effect for any other message', async () => {
@@ -445,7 +456,7 @@ describe('DeterministicHandlers', () => {
 
       await handleInTripMessage(session as any, textMessage('ya viene?'))
 
-      expect(cancelMock).not.toHaveBeenCalled()
+      expect(ServiceRepository.cancelIfActive).not.toHaveBeenCalled()
       expect(session.setStatus).not.toHaveBeenCalled()
       expect(mockSendMessage).not.toHaveBeenCalled()
     })

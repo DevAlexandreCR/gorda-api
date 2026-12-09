@@ -111,6 +111,25 @@ class ServiceRepository {
     return result.committed
   }
 
+  // Fix F4: a turn in flight when the service already reached a terminal status
+  // (terminated, or already canceled) must not overwrite it with `canceled`. Same
+  // RTDB transaction pattern as appendComment / DriverRepository.removeIfStale: the
+  // update function reads the live `status` value and aborts with no write (returns
+  // `undefined`) unless it is still `pending` or `in_progress`, so the write and the
+  // guard are atomic — no read-then-write race window. `result.committed` tells the
+  // caller whether the cancellation actually happened.
+  public async cancelIfActive(serviceId: string): Promise<boolean> {
+    const result = await Database.dbServices()
+      .child(serviceId)
+      .child('status')
+      .transaction((current: string | null) => {
+        if (current !== 'pending' && current !== 'in_progress') return undefined
+        return 'canceled'
+      })
+
+    return result.committed
+  }
+
   private async findMostRecentServiceIdByStatus(
     status: string,
     clientId: string,

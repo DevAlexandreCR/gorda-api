@@ -67,16 +67,21 @@ export function isInsistMessage(message: WpMessage): boolean {
  * (design D7/D13) — `sendMessage` is accepted only to keep this function's
  * shape symmetric with `insistService` for task 7.4's session-less dispatch
  * step, which resolves a service id and calls both the same way.
+ *
+ * Fix F4: `ServiceRepository.cancelIfActive` only commits when the service's
+ * live status is still `pending` or `in_progress`, so a turn in flight when the
+ * service already reached a terminal status (e.g. `terminated`) can never
+ * overwrite it with `canceled`. The session is completed only when the
+ * conditional update actually committed.
  */
 export async function cancelService(
   serviceId: string | null,
   session?: Session,
   sendMessage?: SendMessage
 ): Promise<void> {
-  const service = await loadServiceById(serviceId)
-  if (!service) return
-  await service.cancel()
-  if (session) {
+  if (!serviceId) return
+  const canceled = await ServiceRepository.cancelIfActive(serviceId)
+  if (canceled && session) {
     await session.setStatus(Session.STATUS_COMPLETED)
   }
 }
