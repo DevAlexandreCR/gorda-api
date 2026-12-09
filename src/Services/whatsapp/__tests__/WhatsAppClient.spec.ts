@@ -371,20 +371,20 @@ describe('WhatsAppClient.isProcessableMsg courtesy-filter scoping to the assista
 // Task 6.2 (design D7, spec: chatbot-agent-conversation, "Courtesy after a finished
 // service"): on a `chatBot` line, the courtesy filter now also applies before any session
 // exists, so a stray "gracias" after a finished ride does not open a new session.
-// findSessionByChatId defaults to returning no session (buildClient's default). The spec
-// scenario's literal example "Muchas gracias" is only recognized as courtesy once task 6.1
-// extends MessageHelper's courtesy term list (currently "muchas gracias" doesn't match any
-// single- or two-token term, nor its fuzzy-similarity threshold against "gracias"); this
-// test uses "Gracias" alone, which the existing term list already covers, to isolate the
-// WhatsAppClient-level gate under test here from the term-list scope of task 6.1.
+// findSessionByChatId defaults to returning no session (buildClient's default). "Muchas
+// gracias" is the spec scenario's literal example, recognized as courtesy since task 6.1
+// extended MessageHelper's courtesy term list with it.
 describe('WhatsAppClient.isProcessableMsg courtesy filter on a chatBot line with no active session (task 6.2)', () => {
-  it('"Gracias" after a finished service is NOT processable (no session is opened)', () => {
-    const { whatsAppClient, chatBot } = buildClient({ chatBot: true, assistant: false })
-    const msg = buildMsg({ type: MessageTypes.TEXT, body: 'Gracias' })
+  it.each(['Gracias', 'Muchas gracias'])(
+    '"%s" after a finished service is NOT processable (no session is opened)',
+    (body) => {
+      const { whatsAppClient, chatBot } = buildClient({ chatBot: true, assistant: false })
+      const msg = buildMsg({ type: MessageTypes.TEXT, body })
 
-    expect(whatsAppClient.isProcessableMsg(msg)).toBe(false)
-    expect(chatBot.findSessionByChatId).toHaveBeenCalledWith(msg.from)
-  })
+      expect(whatsAppClient.isProcessableMsg(msg)).toBe(false)
+      expect(chatBot.findSessionByChatId).toHaveBeenCalledWith(msg.from)
+    }
+  )
 
   it('"Hola" with no active session still starts a session (is processable)', () => {
     const { whatsAppClient } = buildClient({ chatBot: true, assistant: false })

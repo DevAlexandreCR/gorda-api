@@ -215,18 +215,41 @@ describe('dispatchTurn: chatBot line, REQUESTING_SERVICE', () => {
     expect(insistServiceMock).not.toHaveBeenCalled()
   })
 
-  it('plain text and location: both go to the agent', async () => {
-    for (const build of [() => textMessage('ya viene?'), locationMessage]) {
-      jest.clearAllMocks()
+  it('real question while waiting: goes to the agent', async () => {
+    const session = buildSession('REQUESTING_SERVICE')
+    const message = textMessage('¿cuánto se demora?')
+
+    await dispatchTurn(session, message)
+
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
+    expect(runAgentTurnMock).toHaveBeenCalledWith(session, message)
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(insistServiceMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['dale', 'gracias', 'ok me avisas'])(
+    'courtesy while waiting ("%s"): no reply and no model call (design D7)',
+    async (body) => {
       const session = buildSession('REQUESTING_SERVICE')
-      const message = build()
+      const message = textMessage(body)
 
       await dispatchTurn(session, message)
 
-      expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
+      expect(runAgentTurnMock).not.toHaveBeenCalled()
       expect(cancelServiceMock).not.toHaveBeenCalled()
       expect(insistServiceMock).not.toHaveBeenCalled()
     }
+  )
+
+  it('location-only turn: no reply and no model call (design D7)', async () => {
+    const session = buildSession('REQUESTING_SERVICE')
+    const message = locationMessage()
+
+    await dispatchTurn(session, message)
+
+    expect(runAgentTurnMock).not.toHaveBeenCalled()
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(insistServiceMock).not.toHaveBeenCalled()
   })
 })
 

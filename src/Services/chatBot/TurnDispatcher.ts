@@ -1,6 +1,8 @@
+import MessageHelper from '../../Helpers/MessageHelper'
 import Session from '../../Models/Session'
 import { WpMessage } from '../../Types/WpMessage'
 import { Store } from '../store/Store'
+import { MessageTypes } from '../whatsapp/constants/MessageTypes'
 import { runAgentTurn } from './agent/AgentTurn'
 import { runLocationAssistantTurn } from './assistant/LocationAssistantFlow'
 import { sendGatedMessage } from './TurnSupport'
@@ -11,6 +13,16 @@ import {
   isCancelButton,
   isInsistMessage,
 } from './deterministic/DeterministicHandlers'
+
+// Design D7: while a service exists, a merged turn made only of courtesy/acknowledgment
+// words (MessageHelper.isCourtesyMessage, extended with "me avisas"/"quedo atento" style
+// acknowledgments) or only of a GPS location produces no reply and no model call.
+function isSilentTurn(message: WpMessage): boolean {
+  if (message.type === MessageTypes.LOCATION) {
+    return !message.msg || MessageHelper.isCourtesyMessage(message.msg)
+  }
+  return message.type === MessageTypes.TEXT && MessageHelper.isCourtesyMessage(message.msg)
+}
 
 /**
  * Dispatches one conversation turn by the WhatsApp line's mode (design D5,
@@ -24,7 +36,9 @@ import {
  * `chatBot` line runs the agent, except the CANCEL/INSIST *button* replies in
  * REQUESTING_SERVICE, which are short-circuited deterministically without a
  * model call (free text "cancelar" still reaches the agent, which owns its
- * own cancel_service action there); SERVICE_IN_PROGRESS on a chatBot line
+ * own cancel_service action there); a merged turn that is only courtesy or
+ * only a location is silenced the same way once a service exists (design
+ * D7), without reaching the agent; SERVICE_IN_PROGRESS on a chatBot line
  * runs the agent only when agentInTrip is enabled, otherwise falls back to
  * the cancel-only deterministic handler. Neither flag set is a no-op.
  */
@@ -60,6 +74,9 @@ export async function dispatchTurn(session: Session, message: WpMessage): Promis
     }
     if (isInsistMessage(message)) {
       await insistService(session.service_id, session, (m) => sendGatedMessage(session, m))
+      return
+    }
+    if (session.service_id && isSilentTurn(message)) {
       return
     }
   }
