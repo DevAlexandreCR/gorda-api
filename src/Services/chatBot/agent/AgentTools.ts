@@ -1,5 +1,4 @@
 import Session from '../../../Models/Session'
-import { PlaceInterface } from '../../../Interfaces/PlaceInterface'
 import { SessionStatePlaceCandidate } from '../../../Types/SessionState'
 import { Store } from '../../store/Store'
 import { FunctionToolDefinition } from './OpenAIResponsesClient'
@@ -75,47 +74,34 @@ export class ToolCallLedger {
 }
 
 interface PlaceSearchResult {
-  place: PlaceInterface | null
-  suggestions: Array<{ id: string; name: string }>
+  candidates: Array<{ id: string; name: string }>
   hasStrongCandidate: boolean
+  // `reference`/`notAPlace` are carried by Store.findPlacesWithSuggestions
+  // (design D5) but not yet surfaced on the tool's own output — task 2.4.
+  reference: string
+  notAPlace: boolean
 }
 
+/**
+ * PlaceMatcher's catalog entries (design D5) carry no score; the field is
+ * kept on `AgentToolCandidate` for the prompt/validator shape and always 0
+ * until task 2.4 decides what, if anything, replaces it.
+ */
 function buildCandidates(searchResult: PlaceSearchResult): AgentToolCandidate[] {
-  const candidates: AgentToolCandidate[] = []
-  const seenIds = new Set<string>()
-
-  if (searchResult.place) {
-    // Store.findPlacesWithSuggestions types its top result as PlaceInterface,
-    // but the underlying PlaceSearchRepository row also carries a numeric
-    // `score` (see PlaceSearchRepository.SearchResult) that PlaceInterface
-    // does not declare; read it defensively rather than widen the interface.
-    const topResult = searchResult.place as PlaceInterface & { score?: number }
-    candidates.push({
-      id: topResult.id,
-      name: topResult.name,
-      score: typeof topResult.score === 'number' ? topResult.score : 0,
-    })
-    seenIds.add(topResult.id)
-  }
-
-  for (const suggestion of searchResult.suggestions) {
-    if (seenIds.has(suggestion.id)) continue
-    seenIds.add(suggestion.id)
-    // generateSuggestions (PlaceSearchRepository) does not surface a score.
-    candidates.push({ id: suggestion.id, name: suggestion.name, score: 0 })
-  }
-
-  return candidates.slice(0, SEARCH_PLACE_MAX_CANDIDATES)
+  return searchResult.candidates
+    .slice(0, SEARCH_PLACE_MAX_CANDIDATES)
+    .map(({ id, name }) => ({ id, name, score: 0 }))
 }
 
 /**
  * Executes the search_place tool call over the existing place search
- * (Store.findPlacesWithSuggestions, same repository AskingForPlace's
- * runPlaceSearchFlow used) and persists the candidates offered so far this
- * turn as pending on the session (chatbot-place-resolution spec, "Ambiguous
- * results keep confirmation flow"). `ledger` must be the same instance across
- * every search_place call in this turn so ids from earlier calls are not
- * dropped when a later call's candidates are persisted.
+ * (Store.findPlacesWithSuggestions, now backed by the in-memory
+ * `PlaceMatcher` catalog — design D5, task 2.3) and persists the candidates
+ * offered so far this turn as pending on the session (chatbot-place-resolution
+ * spec, "Ambiguous results keep confirmation flow"). `ledger` must be the
+ * same instance across every search_place call in this turn so ids from
+ * earlier calls are not dropped when a later call's candidates are
+ * persisted.
  */
 export async function executeSearchPlace(
   session: Session,

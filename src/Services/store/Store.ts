@@ -371,32 +371,27 @@ export class Store {
   async findPlaceByName(placeName: string, cityId?: string): Promise<PlaceInterface | null> {
     const searchResult = await this.placeSearchRepository.searchWithSuggestions(placeName, {
       cityId: cityId || 'popayan',
-      limit: 1,
-      minScore: 0.3,
     })
 
-    return searchResult.results[0] || null
+    return (searchResult.candidates[0] as unknown as PlaceInterface | undefined) || null
   }
 
+  /**
+   * Matches free text against the in-memory catalog (design D5, task 2.3).
+   * Single consumer: `AgentTools.executeSearchPlace`.
+   */
   async findPlacesWithSuggestions(
     placeName: string,
     cityId?: string
   ): Promise<{
-    place: PlaceInterface | null
-    suggestions: Array<{ id: string; name: string }>
+    candidates: Array<{ id: string; name: string }>
     hasStrongCandidate: boolean
+    reference: string
+    notAPlace: boolean
   }> {
-    const searchResult = await this.placeSearchRepository.searchWithSuggestions(placeName, {
+    return this.placeSearchRepository.searchWithSuggestions(placeName, {
       cityId: cityId || 'popayan',
-      limit: 5,
-      minScore: 0.2,
     })
-
-    return {
-      place: searchResult.results[0] || null,
-      suggestions: searchResult.suggestions,
-      hasStrongCandidate: searchResult.hasStrongCandidate,
-    }
   }
 
   registerWhatsAppClient(clientId: string, whatsappClient: any): void {

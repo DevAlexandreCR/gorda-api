@@ -36,19 +36,14 @@ describe('executeSearchPlace', () => {
     jest.clearAllMocks()
   })
 
-  it('maps the top result and suggestions to candidates, passing through hasStrongCandidate', async () => {
+  it('maps candidates through, passing through hasStrongCandidate', async () => {
     mockFindPlacesWithSuggestions.mockResolvedValue({
-      place: {
-        id: 'p1',
-        name: 'Centro Comercial Unicentro',
-        lat: 1,
-        lng: 1,
-        location: null,
-        cityId: 'popayan',
-        score: 2.1,
-      },
-      suggestions: [],
+      candidates: [
+        { id: 'p1', name: 'Centro Comercial Unicentro', lat: 1, lng: 1, cityId: 'popayan' },
+      ],
       hasStrongCandidate: true,
+      reference: '',
+      notAPlace: false,
     })
 
     const session = buildMockSession()
@@ -57,22 +52,24 @@ describe('executeSearchPlace', () => {
     const result = await executeSearchPlace(session as unknown as Session, 'unicentro', ledger)
 
     expect(result).toEqual({
-      candidates: [{ id: 'p1', name: 'Centro Comercial Unicentro', score: 2.1 }],
+      candidates: [{ id: 'p1', name: 'Centro Comercial Unicentro', score: 0 }],
       hasStrongCandidate: true,
     })
   })
 
-  it('bounds candidates to 5, place first then suggestions, deduped by id', async () => {
+  it('bounds candidates to 5', async () => {
     mockFindPlacesWithSuggestions.mockResolvedValue({
-      place: { id: 'p1', name: 'Place One', lat: 1, lng: 1, location: null, cityId: 'popayan' },
-      suggestions: [
-        { id: 's1', name: 'Suggestion One' },
-        { id: 's2', name: 'Suggestion Two' },
-        { id: 's3', name: 'Suggestion Three' },
-        { id: 's4', name: 'Suggestion Four' },
-        { id: 's5', name: 'Suggestion Five' },
+      candidates: [
+        { id: 'p1', name: 'Place One', lat: 1, lng: 1, cityId: 'popayan' },
+        { id: 's1', name: 'Suggestion One', lat: 1, lng: 1, cityId: 'popayan' },
+        { id: 's2', name: 'Suggestion Two', lat: 1, lng: 1, cityId: 'popayan' },
+        { id: 's3', name: 'Suggestion Three', lat: 1, lng: 1, cityId: 'popayan' },
+        { id: 's4', name: 'Suggestion Four', lat: 1, lng: 1, cityId: 'popayan' },
+        { id: 's5', name: 'Suggestion Five', lat: 1, lng: 1, cityId: 'popayan' },
       ],
       hasStrongCandidate: false,
+      reference: '',
+      notAPlace: false,
     })
 
     const session = buildMockSession()
@@ -87,12 +84,13 @@ describe('executeSearchPlace', () => {
 
   it('persists the offered candidates into session.state.pending_candidates via setState', async () => {
     mockFindPlacesWithSuggestions.mockResolvedValue({
-      place: null,
-      suggestions: [
-        { id: 's1', name: 'Estación de Policía Centro' },
-        { id: 's2', name: 'Estación del Tren' },
+      candidates: [
+        { id: 's1', name: 'Estación de Policía Centro', lat: 1, lng: 1, cityId: 'popayan' },
+        { id: 's2', name: 'Estación del Tren', lat: 1, lng: 1, cityId: 'popayan' },
       ],
       hasStrongCandidate: false,
+      reference: '',
+      notAPlace: false,
     })
 
     const session = buildMockSession()
@@ -114,16 +112,18 @@ describe('executeSearchPlace', () => {
     const ledger = new ToolCallLedger()
 
     mockFindPlacesWithSuggestions.mockResolvedValueOnce({
-      place: null,
-      suggestions: [{ id: 's1', name: 'Suggestion One' }],
+      candidates: [{ id: 's1', name: 'Suggestion One', lat: 1, lng: 1, cityId: 'popayan' }],
       hasStrongCandidate: false,
+      reference: '',
+      notAPlace: false,
     })
     await executeSearchPlace(session as unknown as Session, 'first query', ledger)
 
     mockFindPlacesWithSuggestions.mockResolvedValueOnce({
-      place: null,
-      suggestions: [{ id: 's2', name: 'Suggestion Two' }],
+      candidates: [{ id: 's2', name: 'Suggestion Two', lat: 1, lng: 1, cityId: 'popayan' }],
       hasStrongCandidate: false,
+      reference: '',
+      notAPlace: false,
     })
     await executeSearchPlace(session as unknown as Session, 'second query', ledger)
 
