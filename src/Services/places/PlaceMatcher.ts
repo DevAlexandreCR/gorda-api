@@ -1,0 +1,507 @@
+/**
+ * Pure, in-memory place matcher (design D5, `chatbot-place-resolution` spec).
+ * No I/O: the catalog is loaded and cached elsewhere (`PlaceSearchRepository`
+ * / `Store`, task 2.3); this module only builds an index from it and matches
+ * free text against it. `buildIndex` runs once per catalog refresh, `match`
+ * runs once per `search_place` call and reuses the index it is given.
+ */
+
+export interface PlaceMatcherCatalogEntry {
+  id: string
+  name: string
+  lat?: number
+  lng?: number
+  cityId?: string
+}
+
+export type PlaceMatchRule = 'phrase' | 'unique' | null
+
+export interface PlaceMatchResult {
+  candidates: PlaceMatcherCatalogEntry[]
+  hasStrongCandidate: boolean
+  reference: string
+  notAPlace: boolean
+  rule: PlaceMatchRule
+}
+
+// Spanish articles/prepositions: dropped entirely, never carry meaning on
+// their own and never appear in a reference.
+const STOP_WORDS = new Set([
+  'el',
+  'la',
+  'los',
+  'las',
+  'de',
+  'del',
+  'en',
+  'un',
+  'una',
+  'unos',
+  'unas',
+  'para',
+  'por',
+  'a',
+  'al',
+  'y',
+  'con',
+  'que',
+  'mi',
+  'me',
+  'es',
+  'lo',
+  'le',
+  'se',
+  'su',
+  'sus',
+])
+
+// Place-type words (design D5): describe what kind of place something is,
+// not which one. Kept as tokens (unlike stop words) so a name made only of
+// type words can still match, but never counted as distinctive evidence.
+const TYPE_WORDS = new Set([
+  'barrio',
+  'b',
+  'conjunto',
+  'cjto',
+  'edificio',
+  'edif',
+  'vereda',
+  'urbanizacion',
+  'urb',
+  'condominio',
+  'unidad',
+  'residencial',
+  'torre',
+  'torres',
+  'casa',
+  'casas',
+  'apto',
+  'apartamento',
+  'apartamentos',
+  'etapa',
+  'manzana',
+  'mz',
+  'bloque',
+  'sector',
+  'via',
+  'calle',
+  'carrera',
+  'cra',
+  'cll',
+  'avenida',
+  'av',
+  'centro',
+  'comercial',
+  'cc',
+  'parque',
+  'colegio',
+  'hospital',
+  'clinica',
+  'estacion',
+  'hotel',
+  'restaurante',
+  'iglesia',
+  'tienda',
+  'panaderia',
+  'bar',
+  'drogueria',
+  'banco',
+  'salon',
+  'local',
+  'portal',
+  'villa',
+  'altos',
+  'bosques',
+  'rincon',
+  'reserva',
+  'ciudad',
+  'norte',
+  'sur',
+  'oriente',
+  'occidente',
+  'alto',
+  'bajo',
+  'nuevo',
+  'nueva',
+  'san',
+  'santa',
+])
+
+// Non-place guard (design D5): ride-request words, greetings and
+// placeholders. A text made only of these words (and stop words) never
+// reaches the catalog — it is reported as `notAPlace` instead.
+const NON_PLACE_WORDS = new Set([
+  'servicio',
+  'movil',
+  'taxi',
+  'carro',
+  'vehiculo',
+  'conductor',
+  'transporte',
+  'viaje',
+  'domicilio',
+  'hola',
+  'holaa',
+  'ola',
+  'buenas',
+  'buenos',
+  'dias',
+  'tardes',
+  'noches',
+  'saludos',
+  'hey',
+  'que',
+  'tal',
+  'lugar',
+  'recogida',
+  'especificado',
+  'especifica',
+  'no',
+])
+
+const NEAR_SPELLING_MIN_LENGTH = 5
+const NEAR_SPELLING_THRESHOLD = 0.75
+const DISJOINT_RIVAL_RATIO = 0.6
+const MAX_CANDIDATES = 5
+
+function normalize(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function tokenize(text: string): string[] {
+  return normalize(text)
+    .split(' ')
+    .filter((token) => token.length > 0 && !STOP_WORDS.has(token))
+}
+
+/** Levenshtein edit distance, used to score near spellings (single typos). */
+function editDistance(a: string, b: string): number {
+  const rows = new Array(b.length + 1)
+  for (let j = 0; j <= b.length; j++) rows[j] = j
+  for (let i = 1; i <= a.length; i++) {
+    let previousDiagonal = rows[0]
+    rows[0] = i
+    for (let j = 1; j <= b.length; j++) {
+      const previousRow = rows[j]
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      rows[j] = Math.min(rows[j] + 1, rows[j - 1] + 1, previousDiagonal + cost)
+      previousDiagonal = previousRow
+    }
+  }
+  return rows[b.length]
+}
+
+function editSimilarity(a: string, b: string): number {
+  if (a === b) return 1
+  return 1 - editDistance(a, b) / Math.max(a.length, b.length)
+}
+
+/**
+ * Word equality (design D5): exact match scores 1; a near spelling (words
+ * of five or more letters, no digits — a typo, not a different word) scores
+ * its edit-distance similarity when it clears the threshold; anything else
+ * scores 0 (no match).
+ */
+function wordSimilarity(a: string, b: string): number {
+  if (a === b) return 1
+  const bothLongEnough =
+    a.length >= NEAR_SPELLING_MIN_LENGTH && b.length >= NEAR_SPELLING_MIN_LENGTH
+  const noDigits = !/\d/.test(a) && !/\d/.test(b)
+  if (!bothLongEnough || !noDigits) return 0
+  const similarity = editSimilarity(a, b)
+  return similarity >= NEAR_SPELLING_THRESHOLD ? similarity : 0
+}
+
+interface IndexedPlace {
+  entry: PlaceMatcherCatalogEntry
+  normalizedName: string
+  tokens: string[]
+  uniqueTokens: string[]
+  joinedTokens: string
+}
+
+export interface PlaceMatcherIndex {
+  places: IndexedPlace[]
+  weights: Map<string, number>
+}
+
+/**
+ * Builds the index once per catalog: tokenizes every place name and weighs
+ * each token by its inverse frequency across the catalog (design D5), so a
+ * rare word like "unicentro" counts for more than a common one like
+ * "sector".
+ */
+export function buildIndex(catalog: PlaceMatcherCatalogEntry[]): PlaceMatcherIndex {
+  const documentFrequency = new Map<string, number>()
+  const places: IndexedPlace[] = catalog.map((entry) => {
+    const tokens = tokenize(entry.name)
+    const uniqueTokens = [...new Set(tokens)]
+    for (const token of uniqueTokens) {
+      documentFrequency.set(token, (documentFrequency.get(token) || 0) + 1)
+    }
+    return {
+      entry,
+      normalizedName: normalize(entry.name),
+      tokens,
+      uniqueTokens,
+      joinedTokens: tokens.join(''),
+    }
+  })
+
+  const catalogSize = catalog.length
+  const weights = new Map<string, number>()
+  for (const [token, frequency] of documentFrequency) {
+    weights.set(token, Math.log(1 + catalogSize / frequency))
+  }
+
+  return { places, weights }
+}
+
+function weightOf(index: PlaceMatcherIndex, token: string): number {
+  return index.weights.get(token) ?? 0
+}
+
+interface SpanMatch {
+  start: number
+  end: number
+  exact: boolean
+}
+
+/**
+ * Is the place's token sequence a contiguous run inside the query's token
+ * sequence (the phrase rule: the customer said the whole name)?
+ */
+function findContainedSpan(placeTokens: string[], queryTokens: string[]): SpanMatch | null {
+  for (let start = 0; start + placeTokens.length <= queryTokens.length; start++) {
+    let minSimilarity = 1
+    let matched = true
+    for (let offset = 0; offset < placeTokens.length; offset++) {
+      const similarity = wordSimilarity(placeTokens[offset], queryTokens[start + offset])
+      if (similarity === 0) {
+        matched = false
+        break
+      }
+      minSimilarity = Math.min(minSimilarity, similarity)
+    }
+    if (matched) return { start, end: start + placeTokens.length, exact: minSimilarity === 1 }
+  }
+  return null
+}
+
+interface ScoredPlace {
+  indexed: IndexedPlace
+  span: SpanMatch | null
+  wholeTextEqualsName: boolean
+  matchedWeight: number
+  matchedDistinctWeight: number
+  hasUnmatchedNonTypeToken: boolean
+}
+
+function scorePlace(
+  index: PlaceMatcherIndex,
+  indexed: IndexedPlace,
+  queryTokens: string[],
+  joinedQuery: string,
+  normalizedQuery: string
+): ScoredPlace | null {
+  if (indexed.tokens.length === 0) return null
+
+  let span = findContainedSpan(indexed.tokens, queryTokens)
+  // "A text whose words joined together equal a name joined together also
+  // counts" (design D5) — e.g. "bellohorizonte" for "Bello Horizonte".
+  if (!span && indexed.joinedTokens.length >= 6 && indexed.joinedTokens === joinedQuery) {
+    span = { start: 0, end: queryTokens.length, exact: true }
+  }
+
+  let matchedWeight = 0
+  let matchedDistinctWeight = 0
+  let hasUnmatchedNonTypeToken = false
+  for (const placeToken of indexed.uniqueTokens) {
+    let best = 0
+    for (const queryToken of queryTokens) {
+      const similarity = wordSimilarity(placeToken, queryToken)
+      if (similarity > best) best = similarity
+    }
+    if (best > 0) {
+      const weight = weightOf(index, placeToken) * best
+      matchedWeight += weight
+      if (!TYPE_WORDS.has(placeToken)) matchedDistinctWeight += weight
+    } else if (!TYPE_WORDS.has(placeToken)) {
+      hasUnmatchedNonTypeToken = true
+    }
+  }
+
+  if (!span && matchedWeight === 0) return null
+
+  return {
+    indexed,
+    span,
+    wholeTextEqualsName: indexed.normalizedName === normalizedQuery,
+    matchedWeight,
+    matchedDistinctWeight,
+    hasUnmatchedNonTypeToken,
+  }
+}
+
+interface StrongMatch {
+  scored: ScoredPlace
+  rule: PlaceMatchRule
+}
+
+/**
+ * Phrase rule, then unique rule (design D5). Returns the winning scored
+ * place and which rule decided, or null when neither rule settles on one
+ * place.
+ */
+function findStrongCandidate(
+  scored: ScoredPlace[],
+  queryDistinctWords: string[]
+): StrongMatch | null {
+  // R1: the whole place name appears as a phrase in the query. A name made
+  // only of type words still qualifies when it equals the whole text, or
+  // when it has two or more words, or when it carries distinctive evidence.
+  const phraseCandidates = scored.filter(
+    (s) =>
+      s.span !== null &&
+      (s.matchedDistinctWeight > 0 || s.indexed.tokens.length >= 2 || s.wholeTextEqualsName)
+  )
+
+  if (phraseCandidates.length > 0) {
+    const exactOnly = phraseCandidates.filter((s) => s.span!.exact)
+    const pool = exactOnly.length > 0 ? exactOnly : phraseCandidates
+    const best = [...pool].sort((a, b) => b.matchedWeight - a.matchedWeight)[0]
+
+    const rivals = pool.filter((s) => s.indexed.normalizedName !== best.indexed.normalizedName)
+    const tie = rivals.some((s) => s.matchedWeight >= best.matchedWeight - 1e-9)
+    const disjoint = rivals.some((s) => {
+      const overlaps = s.span!.start < best.span!.end && best.span!.start < s.span!.end
+      return (
+        !overlaps &&
+        s.matchedDistinctWeight > 0 &&
+        s.matchedDistinctWeight >= DISJOINT_RIVAL_RATIO * Math.max(best.matchedDistinctWeight, 1e-9)
+      )
+    })
+
+    if (!tie && !disjoint) return { scored: best, rule: 'phrase' }
+  }
+
+  // R2: exactly one place carries every distinctive query word and the
+  // rest of its own name is only type words.
+  if (queryDistinctWords.length > 0) {
+    const qualifying = scored.filter(
+      (s) =>
+        !s.hasUnmatchedNonTypeToken &&
+        queryDistinctWords.every((word) =>
+          s.indexed.uniqueTokens.some((placeToken) => wordSimilarity(placeToken, word) > 0)
+        )
+    )
+    const distinctNames = new Set(qualifying.map((s) => s.indexed.normalizedName))
+    if (distinctNames.size === 1) return { scored: qualifying[0], rule: 'unique' }
+  }
+
+  return null
+}
+
+/**
+ * The customer's words outside the matched name, minus place-type words
+ * attached to it (design D5). Type words that precede the matched span
+ * ("barrio la esmeralda") describe the name and are dropped; anything
+ * after the span ("La Esmeralda casa verde") is a real reference to a
+ * specific spot and is kept, type words included ("Catay edificio natura").
+ */
+function extractReference(scoredPlace: ScoredPlace, queryTokens: string[]): string {
+  const span = scoredPlace.span
+  if (span) {
+    const kept: string[] = []
+    for (let i = 0; i < queryTokens.length; i++) {
+      if (i >= span.start && i < span.end) continue
+      const token = queryTokens[i]
+      if (i < span.start && TYPE_WORDS.has(token)) continue
+      kept.push(token)
+    }
+    return kept.join(' ')
+  }
+
+  // Unique-rule match with no contiguous phrase (e.g. one distinctive word
+  // among several catalog tokens): fall back to what this place's own
+  // tokens don't cover.
+  const leftover = queryTokens.filter(
+    (token) =>
+      !scoredPlace.indexed.uniqueTokens.some((placeToken) => wordSimilarity(placeToken, token) > 0)
+  )
+  return leftover.some((token) => !TYPE_WORDS.has(token)) ? leftover.join(' ') : ''
+}
+
+/**
+ * Up to 5 candidates (design D5): places named in the text first, then by
+ * matched distinctive weight, duplicates by normalized name collapsed.
+ */
+function rankCandidates(scored: ScoredPlace[]): PlaceMatcherCatalogEntry[] {
+  const eligible = scored.filter((s) => s.matchedDistinctWeight > 0)
+  const ranked = [...eligible].sort((a, b) => {
+    const aNamed = a.span !== null ? 1 : 0
+    const bNamed = b.span !== null ? 1 : 0
+    if (aNamed !== bNamed) return bNamed - aNamed
+    if (b.matchedDistinctWeight !== a.matchedDistinctWeight) {
+      return b.matchedDistinctWeight - a.matchedDistinctWeight
+    }
+    return a.indexed.normalizedName.length - b.indexed.normalizedName.length
+  })
+
+  const seen = new Set<string>()
+  const candidates: PlaceMatcherCatalogEntry[] = []
+  for (const s of ranked) {
+    if (seen.has(s.indexed.normalizedName)) continue
+    seen.add(s.indexed.normalizedName)
+    candidates.push(s.indexed.entry)
+    if (candidates.length === MAX_CANDIDATES) break
+  }
+  return candidates
+}
+
+/**
+ * Matches free text against the catalog's index. Pure: no I/O, safe to call
+ * repeatedly against the same index.
+ */
+export function match(index: PlaceMatcherIndex, text: string): PlaceMatchResult {
+  const queryTokens = tokenize(text)
+
+  if (queryTokens.length === 0 || queryTokens.every((token) => NON_PLACE_WORDS.has(token))) {
+    return { candidates: [], hasStrongCandidate: false, reference: '', notAPlace: true, rule: null }
+  }
+
+  const normalizedQuery = normalize(text)
+  const joinedQuery = queryTokens.join('')
+  const queryDistinctWords = [...new Set(queryTokens.filter((token) => !TYPE_WORDS.has(token)))]
+
+  const scored: ScoredPlace[] = []
+  for (const indexed of index.places) {
+    const scoredPlace = scorePlace(index, indexed, queryTokens, joinedQuery, normalizedQuery)
+    if (scoredPlace) scored.push(scoredPlace)
+  }
+
+  const strong = findStrongCandidate(scored, queryDistinctWords)
+  if (strong) {
+    return {
+      candidates: [strong.scored.indexed.entry],
+      hasStrongCandidate: true,
+      reference: extractReference(strong.scored, queryTokens),
+      notAPlace: false,
+      rule: strong.rule,
+    }
+  }
+
+  return {
+    candidates: rankCandidates(scored),
+    hasStrongCandidate: false,
+    reference: '',
+    notAPlace: false,
+    rule: null,
+  }
+}
