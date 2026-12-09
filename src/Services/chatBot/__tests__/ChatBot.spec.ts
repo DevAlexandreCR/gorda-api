@@ -424,6 +424,59 @@ describe("ChatBot.sync — 'modified' listener notification merge (design D6)", 
   })
 })
 
+// ---------------------------------------------------------------------------
+// ChatBot.createLinkedSession (design D13 "Re-booking after expiry", task 7.5):
+// WhatsAppClient's session-less service-action step has no inbound message to
+// key a session off when an INSIST tap consumes a re-book ticket, only a chat
+// id and a freshly created service id.
+// ---------------------------------------------------------------------------
+
+describe('ChatBot.createLinkedSession (design D13, task 7.5)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it('registers the session before persisting, already linked to the service and in REQUESTING_SERVICE', async () => {
+    ;(randomUUID as jest.Mock).mockReturnValue('session-rebook')
+    const createSpy = jest.spyOn(SessionRepository, 'create').mockImplementation(async (session) =>
+      buildSessionRecord({
+        id: session.id,
+        chat_id: session.chat_id,
+        wp_client_id: session.wp_client_id,
+        status: session.status,
+        service_id: session.service_id,
+      })
+    )
+    const wpClient = buildFakeWpClient()
+    const chatBot = new ChatBot(wpClient, 'wp-client-1')
+
+    const session = await chatBot.createLinkedSession('chat-rebook', 'svc-rebook')
+
+    expect(session.service_id).toBe('svc-rebook')
+    expect(session.status).toBe(SessionStatuses.REQUESTING_SERVICE)
+    // Identity proof, same guarantee as findOrCreateSession: SessionRepository.create
+    // was called with the very instance already registered in the map, so the
+    // realtime 'added' event this call triggers finds it there instead of
+    // installing a second, empty one.
+    const registered = chatBot.getSessionById('session-rebook')
+    expect(registered).toBe(session)
+    expect(createSpy).toHaveBeenCalledWith(session)
+  })
+
+  it('removes the pre-registered map entry and propagates the error when SessionRepository.create rejects', async () => {
+    ;(randomUUID as jest.Mock).mockReturnValue('session-rebook-fail')
+    jest.spyOn(SessionRepository, 'create').mockRejectedValue(new Error('db down'))
+    const wpClient = buildFakeWpClient()
+    const chatBot = new ChatBot(wpClient, 'wp-client-1')
+
+    await expect(chatBot.createLinkedSession('chat-rebook', 'svc-rebook')).rejects.toThrow(
+      'db down'
+    )
+
+    expect(chatBot.getSessionById('session-rebook-fail')).toBeUndefined()
+  })
+})
+
 describe('ChatBot.sync — boot sweep for a legacy-status session loaded as BOOKING', () => {
   const enqueueMock = enqueueConversationTurn as jest.Mock
 

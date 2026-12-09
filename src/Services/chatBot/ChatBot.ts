@@ -140,6 +140,39 @@ export default class ChatBot {
     return session
   }
 
+  /**
+   * Creates a session already linked to a service, in REQUESTING_SERVICE,
+   * from a bare chat id instead of an inbound message (design D13 "Re-booking
+   * after expiry", task 7.5): WhatsAppClient's session-less service-action
+   * step has no session to hand ServiceActionExecutor when an INSIST tap
+   * consumes a re-book ticket, only the chat id and the new service id. Same
+   * register-before-persist pattern as findOrCreateSession's new-session
+   * branch, so the realtime 'added' event fired synchronously by
+   * createSession finds this instance already in the map instead of
+   * installing a second, empty one.
+   */
+  async createLinkedSession(chatId: string, serviceId: string): Promise<Session> {
+    const normalizedChatId = ChatIdHelper.normalize(chatId)
+    const newSession = new Session(normalizedChatId)
+    newSession.setWpClientId(this.wpClientId)
+    newSession.id = randomUUID()
+    newSession.service_id = serviceId
+    newSession.status = Session.STATUS_REQUESTING_SERVICE
+    const providerChatId = ChatIdHelper.toProviderChatId(
+      normalizedChatId,
+      this.wpClient.serviceName as WpClients
+    )
+    const chat = await this.wpClient.getChatById(providerChatId)
+    newSession.setChat(chat)
+    this.sessions.set(newSession.id, newSession)
+    try {
+      return await this.createSession(newSession)
+    } catch (e) {
+      this.sessions.delete(newSession.id)
+      throw e
+    }
+  }
+
   isSessionActive(session: SessionInterface): boolean {
     return session.status !== Session.STATUS_COMPLETED
   }

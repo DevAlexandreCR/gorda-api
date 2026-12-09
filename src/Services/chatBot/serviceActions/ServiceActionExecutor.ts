@@ -3,6 +3,7 @@ import * as Messages from '../Messages'
 import { MessagesEnum } from '../MessagesEnum'
 import { cancelService, insistService, SendMessage } from '../deterministic/DeterministicHandlers'
 import { ServiceAction } from './ServiceActionClassifier'
+import { rebookExpiredService } from './RebookService'
 
 export { SendMessage }
 
@@ -51,8 +52,10 @@ function logServiceAction(
  *   none, asking "do you want to cancel?" would be answering a question the
  *   customer never asked (same "No active service" scenario).
  * - `INSIST` re-queues and sends `INSISTING` only when there is an active
- *   service to re-queue. Re-creating a just-expired service with none is task
- *   7.5's re-book-ticket hook; until then this is a clean no-op.
+ *   service to re-queue. With none, it instead tries to consume a re-book
+ *   ticket CancelPendingServicesJob may have left for this line/client
+ *   (design D13 "Re-booking after expiry", task 7.5); with no live ticket
+ *   either, this is a clean no-op, same as before.
  * - `KEEP` is a pure no-op: the service stays active and nothing is sent.
  *
  * Callers decide separately whether "no active service" should still count as
@@ -86,10 +89,10 @@ export async function executeServiceAction(
       break
     }
     case ServiceAction.INSIST:
-      // task 7.5 owns consuming the re-book ticket when there is no active
-      // service to re-queue; until then, no ticket means no side effect.
       if (serviceId) {
         await insistService(serviceId, session, sendMessage)
+      } else {
+        await rebookExpiredService(logContext.wpClientId, logContext.chatId, session)
       }
       break
     case ServiceAction.KEEP:

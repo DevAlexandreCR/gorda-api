@@ -2,6 +2,7 @@ import Database from '../Services/firebase/Database'
 import Service from '../Models/Service'
 import dayjs from 'dayjs'
 import * as Sentry from '@sentry/node'
+import { recordRebookTicket } from '../Services/chatBot/serviceActions/RebookTicketStore'
 
 const PENDING_SERVICE_TIMEOUT = 15 * 60 * 1000
 
@@ -44,6 +45,17 @@ export async function cancelPendingServices(): Promise<void> {
             .update({ status: Service.STATUS_CANCELED })
             .then(() => {
               canceledCount++
+              // Design D13 ("Re-booking after expiry", task 7.5): a 30-minute
+              // re-book ticket, so a later INSIST tap with no active service
+              // can recreate this one without asking anything again. Only an
+              // expiry recorded here ever creates a ticket — a cancel by the
+              // customer, an operator or a driver never does.
+              recordRebookTicket(service.wp_client_id, service.client_id, {
+                place: service.start_loc,
+                comment: service.comment ?? null,
+                name: service.name,
+                phone: service.phone,
+              })
             })
         )
       }
