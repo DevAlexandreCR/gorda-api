@@ -59,6 +59,15 @@ export class WhatsAppClient {
   public deleting = false
   public starting = false
 
+  // Design D13 (task 7.6): bounds the set of canceled-service ids already announced
+  // through announceSessionlessCancellation, so the RTDB listener firing more than once
+  // for the same write (or a late `canceled`/`modified` duplicate) never sends CANCELED
+  // twice. Per-instance, like the rest of this class's in-memory state — lost on restart,
+  // which only degrades to re-announcing a stale cancellation once (same trade-off as the
+  // re-book ticket, design D9).
+  private readonly announcedCanceledServiceIds = new Set<string>()
+  private static readonly MAX_ANNOUNCED_CANCELED_SERVICE_IDS = 500
+
   constructor(client: WpClient) {
     this.wpClient = client
   }
@@ -662,7 +671,10 @@ export class WhatsAppClient {
 
     let session = this.chatBot.findSessionByChatId(service.client_id)
 
-    if (!session) return Promise.resolve()
+    if (!session) {
+      await this.announceSessionlessCancellation(service)
+      return Promise.resolve()
+    }
 
     let message: ChatBotMessage | false = false
     let mustSend: boolean = false
@@ -757,6 +769,42 @@ export class WhatsAppClient {
 
     if (mustSend && message && !this.wpClient.wpNotifications)
       await this.sendMessage(service.client_id, message)
+  }
+
+  /**
+   * Design D13 (task 7.6): on a line without `wpNotifications` (whose own notification
+   * handler already covers a service with no session), this is the only path that
+   * announces a cancellation to a customer with no chat session — an operator-created
+   * service canceled by the customer, by an operator, or by expiry (`CancelPendingServicesJob`).
+   * With a session, serviceChanged's STATUS_CANCELED branch above still applies.
+   *
+   * Three independent guards gate the send: the line must not have `wpNotifications`
+   * (that path already handles this, spec "Line without a bot mode" style separation of
+   * concerns), the service must belong to this very line (`wp_client_id` match — a
+   * multi-line deployment must not cross-announce), and the message must be enabled. The
+   * announced id is claimed synchronously, before the `sendMessage` await, so a duplicate
+   * `child_changed`/`value` event for the same write can never double-send (same
+   * before-first-await claim pattern as the notification flags above).
+   */
+  private async announceSessionlessCancellation(service: Service): Promise<void> {
+    if (this.wpClient.wpNotifications) return
+    if (service.status !== Service.STATUS_CANCELED) return
+    if (service.wp_client_id !== this.wpClient.id) return
+    if (!service.id || this.announcedCanceledServiceIds.has(service.id)) return
+
+    const message = Messages.getSingleMessage(MessagesEnum.CANCELED)
+    if (!message.enabled) return
+
+    this.rememberAnnouncedCanceledService(service.id)
+    await this.sendMessage(service.client_id, message)
+  }
+
+  private rememberAnnouncedCanceledService(serviceId: string): void {
+    this.announcedCanceledServiceIds.add(serviceId)
+    if (this.announcedCanceledServiceIds.size > WhatsAppClient.MAX_ANNOUNCED_CANCELED_SERVICE_IDS) {
+      const oldest = this.announcedCanceledServiceIds.values().next().value
+      if (oldest) this.announcedCanceledServiceIds.delete(oldest)
+    }
   }
 
   async sendMessage(chatId: string, message: ChatBotMessage): Promise<void> {

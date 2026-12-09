@@ -167,6 +167,7 @@ import { WPClientInterface } from '../interfaces/WPClientInterface'
 import { OfficialClient } from '../services/Official/OfficialClient'
 import QueueService from '../../queue/QueueService'
 import { getConversationTurnQueueName } from '../../chatBot/turns/ConversationTurnQueue'
+import { MessagesEnum } from '../../chatBot/MessagesEnum'
 import Session from '../../../Models/Session'
 import ChatSessionRecord from '../../../Models/ChatSessionRecord'
 import WhatsappMessageRecord from '../../../Models/WhatsappMessageRecord'
@@ -653,6 +654,148 @@ describe('WhatsAppClient.serviceChanged (design Decision 2, spec: wp-notificatio
 
     expect(client.sendMessage).toHaveBeenCalledTimes(1)
     expect(session.setNotification).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Design D13 (task 7.6): a canceled service with no chat session (customer cancel,
+// operator cancel, or expiry) is announced through this one new branch of
+// serviceChanged, on a line without wpNotifications, gated on CANCELED being enabled,
+// scoped to this line's own services, and deduplicated by service id. Spec
+// "Cancellation is announced only through the catalog".
+describe('WhatsAppClient.serviceChanged — sessionless CANCELED announcement (design D13, task 7.6)', () => {
+  function buildCanceledSnapshot(overrides: Record<string, unknown> = {}): DataSnapshot {
+    return {
+      key: 'svc-canceled-1',
+      val: () => ({
+        id: 'svc-canceled-1',
+        client_id: '573009998888@c.us',
+        status: 'canceled',
+        wp_client_id: 'wp-client-1',
+        ...overrides,
+      }),
+    } as unknown as DataSnapshot
+  }
+
+  beforeEach(() => {
+    ;(Store.getInstance().findMessageById as jest.Mock).mockReturnValue({
+      id: MessagesEnum.CANCELED,
+      name: MessagesEnum.CANCELED,
+      message: 'Tu servicio fue cancelado.',
+      enabled: true,
+      description: '',
+      interactive: null,
+    })
+  })
+
+  it('enabled, chatBot line without wpNotifications, no session: sends CANCELED exactly once', async () => {
+    const { whatsAppClient, client } = buildClient({
+      chatBot: true,
+      assistant: false,
+      wpNotifications: false,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('enabled, assistant line without wpNotifications, no session: sends CANCELED exactly once', async () => {
+    const { whatsAppClient, client } = buildClient({
+      chatBot: false,
+      assistant: true,
+      wpNotifications: false,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('disabled: the customer receives no message', async () => {
+    ;(Store.getInstance().findMessageById as jest.Mock).mockReturnValue({
+      id: MessagesEnum.CANCELED,
+      name: MessagesEnum.CANCELED,
+      message: 'Tu servicio fue cancelado.',
+      enabled: false,
+      description: '',
+      interactive: null,
+    })
+    const { whatsAppClient, client } = buildClient({
+      chatBot: true,
+      assistant: false,
+      wpNotifications: false,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).not.toHaveBeenCalled()
+  })
+
+  // Spec "Service without a session": on a wpNotifications line this branch sends
+  // nothing — the existing notification handler (serviceCanceled, outside this unit)
+  // already covers the no-session case for that line.
+  it('line with wpNotifications, no session: serviceChanged itself sends nothing', async () => {
+    const { whatsAppClient, client } = buildClient({
+      chatBot: true,
+      assistant: false,
+      wpNotifications: true,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('a canceled service belonging to a different line: sends nothing', async () => {
+    const { whatsAppClient, client } = buildClient({
+      id: 'wp-client-1',
+      chatBot: true,
+      assistant: false,
+      wpNotifications: false,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot({ wp_client_id: 'wp-client-other' }))
+
+    expect(client.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('deduplicates by service id: two change events for the same canceled service send exactly one CANCELED', async () => {
+    const { whatsAppClient, client } = buildClient({
+      chatBot: true,
+      assistant: false,
+      wpNotifications: false,
+    })
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  // With a session, the pre-existing STATUS_CANCELED branch (guarded by
+  // session.notifications.completed) still applies, and the new sessionless branch
+  // must not run on top of it — exactly one CANCELED, not two.
+  it('a canceled service with a session still gets exactly one CANCELED', async () => {
+    const session = {
+      notifications: { assigned: false, arrived: false, completed: false } as Record<
+        string,
+        boolean
+      >,
+      setStatus: jest.fn().mockResolvedValue(undefined),
+      setNotification: jest.fn(async (kind: string) => {
+        session.notifications[kind] = true
+      }),
+    }
+    const findSessionByChatId = jest.fn().mockReturnValue(session)
+    const { whatsAppClient, client } = buildClient(
+      { chatBot: true, assistant: false, wpNotifications: false },
+      { findSessionByChatId }
+    )
+
+    await whatsAppClient.serviceChanged(buildCanceledSnapshot())
+
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+    expect(session.setStatus).toHaveBeenCalledWith(Session.STATUS_COMPLETED)
   })
 })
 
@@ -1394,6 +1537,54 @@ describe('WhatsAppClient.onMessageReceived service-action step (design D9/D13, t
     expect(cancelServiceMock).not.toHaveBeenCalled()
     expect(client.sendMessage).toHaveBeenCalledTimes(1)
     expect(chatBot.processMessage).not.toHaveBeenCalled()
+  })
+
+  // Design D13 (task 7.6): CONFIRM_CANCEL is sent through WhatsAppClient.sendMessage
+  // only when enabled — this is the same session-less gated-send path INSISTING uses.
+  it('chatBot line, no session: CONFIRM_CANCEL disabled sends nothing', async () => {
+    ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue('svc-1')
+    ;(Store.getInstance().findMessageById as jest.Mock).mockReturnValueOnce({
+      id: MessagesEnum.CONFIRM_CANCEL,
+      name: MessagesEnum.CONFIRM_CANCEL,
+      message: '¿Deseas cancelar tu servicio?',
+      enabled: false,
+      description: '',
+      interactive: null,
+    })
+    const { whatsAppClient, client, chatBot } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: '¿Se puede cancelar todavía?' })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(client.sendMessage).not.toHaveBeenCalled()
+    expect(chatBot.processMessage).not.toHaveBeenCalled()
+  })
+
+  // Design D13 (task 7.6): INSISTING is sent through the same session-less gated-send
+  // path (runServiceActionStep's sendMessage closure), enabled-gated there since
+  // insistService itself always calls the injected sendMessage unconditionally.
+  it('chatBot line, no session: the INSIST send closure gates on enabled, both ways', async () => {
+    ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue('svc-1')
+    const { whatsAppClient, client } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({
+      type: MessageTypes.INTERACTIVE,
+      body: 'INSIST',
+      interactiveReply: { type: 'button_reply', button_reply: { id: 'INSIST', title: 'Insistir' } },
+    })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(insistServiceMock).toHaveBeenCalledTimes(1)
+    expect(insistServiceMock.mock.calls[0][0]).toBe('svc-1')
+    expect(insistServiceMock.mock.calls[0][1]).toBeUndefined()
+    const sendFn = insistServiceMock.mock.calls[0][2] as (m: unknown) => Promise<void>
+
+    await sendFn({ enabled: false } as never)
+    expect(client.sendMessage).not.toHaveBeenCalled()
+
+    await sendFn({ enabled: true } as never)
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
   })
 
   // Orchestrator follow-up fix, spec scenario "No active service": an ambiguous cancel
