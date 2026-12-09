@@ -17,6 +17,8 @@ export interface AgentToolCandidate {
 export interface SearchPlaceToolResult {
   candidates: AgentToolCandidate[]
   hasStrongCandidate: boolean
+  reference: string
+  notAPlace: boolean
 }
 
 // Strict `{query: string}` schema (design D2: every function tool is strict,
@@ -28,6 +30,10 @@ export const searchPlaceTool: FunctionToolDefinition = {
     "Searches the place catalog for a pickup location matching the customer's text. " +
     'Returns up to 5 candidates (id, name, score) and hasStrongCandidate, the verdict ' +
     'for whether the top result can be set without asking the customer to confirm. ' +
+    "For a strong candidate, reference carries the customer's words left over after the " +
+    'place name (store it as the comment). notAPlace is true when the text named no place ' +
+    'at all (a greeting or a ride-request word) — ask for the neighborhood or a location instead ' +
+    'of offering candidates. ' +
     'Never call this when the current message carries a GPS location.',
   strict: true,
   parameters: {
@@ -74,23 +80,21 @@ export class ToolCallLedger {
 }
 
 interface PlaceSearchResult {
-  candidates: Array<{ id: string; name: string }>
+  candidates: Array<{ id: string; name: string; score: number }>
   hasStrongCandidate: boolean
-  // `reference`/`notAPlace` are carried by Store.findPlacesWithSuggestions
-  // (design D5) but not yet surfaced on the tool's own output — task 2.4.
   reference: string
   notAPlace: boolean
 }
 
 /**
- * PlaceMatcher's catalog entries (design D5) carry no score; the field is
- * kept on `AgentToolCandidate` for the prompt/validator shape and always 0
- * until task 2.4 decides what, if anything, replaces it.
+ * The matcher's own ranking weight (design D5), normalized to the strongest
+ * candidate in the result — 1 for a strong candidate, otherwise how well
+ * each one matched relative to the top one.
  */
 function buildCandidates(searchResult: PlaceSearchResult): AgentToolCandidate[] {
   return searchResult.candidates
     .slice(0, SEARCH_PLACE_MAX_CANDIDATES)
-    .map(({ id, name }) => ({ id, name, score: 0 }))
+    .map(({ id, name, score }) => ({ id, name, score: score ?? 0 }))
 }
 
 /**
@@ -114,7 +118,12 @@ export async function executeSearchPlace(
   ledger.record(candidates.map(({ id, name }) => ({ id, name })))
   await session.setState({ pending_candidates: ledger.candidates })
 
-  return { candidates, hasStrongCandidate: searchResult.hasStrongCandidate }
+  return {
+    candidates,
+    hasStrongCandidate: searchResult.hasStrongCandidate,
+    reference: searchResult.reference,
+    notAPlace: searchResult.notAPlace,
+  }
 }
 
 /**

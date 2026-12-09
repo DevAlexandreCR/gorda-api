@@ -46,17 +46,27 @@ const wpClientsFixture: Record<
 // Mutable fixtures the Store/repository mocks below read from — set per test.
 const storeState: {
   client: { id: string; name: string; phone: string; photoUrl: string } | null
+  // Design D5 (`chatbot-place-resolution` spec, task 2.3/2.4):
+  // Store.findPlacesWithSuggestions returns `{ candidates, hasStrongCandidate,
+  // reference, notAPlace }` — a single-element `candidates` for a strong
+  // candidate, replacing the old separate `place`/`suggestions` fields.
   findPlacesResult: {
-    place: Record<string, unknown> | null
-    suggestions: Array<{ id: string; name: string }>
+    candidates: Array<Record<string, unknown> & { id: string; name: string }>
     hasStrongCandidate: boolean
+    reference: string
+    notAPlace: boolean
   }
   placesById: Record<string, Record<string, unknown>>
   service: Record<string, unknown> | null
   serviceMissing: boolean
 } = {
   client: null,
-  findPlacesResult: { place: null, suggestions: [], hasStrongCandidate: false },
+  findPlacesResult: {
+    candidates: [],
+    hasStrongCandidate: false,
+    reference: '',
+    notAPlace: false,
+  },
   placesById: {},
   service: null,
   serviceMissing: true,
@@ -289,7 +299,12 @@ beforeEach(() => {
   mockCreateResponse.mockReset()
 
   storeState.client = null
-  storeState.findPlacesResult = { place: null, suggestions: [], hasStrongCandidate: false }
+  storeState.findPlacesResult = {
+    candidates: [],
+    hasStrongCandidate: false,
+    reference: '',
+    notAPlace: false,
+  }
   storeState.placesById = {}
   storeState.service = null
   storeState.serviceMissing = true
@@ -303,17 +318,20 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     const session = buildSession()
 
     storeState.findPlacesResult = {
-      place: {
-        id: 'place-1',
-        name: 'Campanario',
-        lat: 2.44,
-        lng: -76.6,
-        location: null,
-        cityId: 'popayan',
-        score: 0.95,
-      },
-      suggestions: [],
+      candidates: [
+        {
+          id: 'place-1',
+          name: 'Campanario',
+          lat: 2.44,
+          lng: -76.6,
+          location: null,
+          cityId: 'popayan',
+          score: 0.95,
+        },
+      ],
       hasStrongCandidate: true,
+      reference: '',
+      notAPlace: false,
     }
     storeState.placesById['place-1'] = {
       id: 'place-1',
@@ -366,12 +384,13 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     const session = buildSession()
 
     storeState.findPlacesResult = {
-      place: null,
-      suggestions: [
+      candidates: [
         { id: 'p1', name: 'Torres de Cataluña' },
         { id: 'p2', name: 'Torres del Virrey' },
       ],
       hasStrongCandidate: false,
+      reference: '',
+      notAPlace: false,
     }
     storeState.placesById['p1'] = {
       id: 'p1',
@@ -431,9 +450,10 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     })
 
     storeState.findPlacesResult = {
-      place: null,
-      suggestions: [{ id: 'tr1', name: 'El Tizón Rojo' }],
+      candidates: [{ id: 'tr1', name: 'El Tizón Rojo' }],
       hasStrongCandidate: false,
+      reference: '',
+      notAPlace: false,
     }
 
     mockCreateResponse

@@ -384,7 +384,7 @@ export class Store {
     placeName: string,
     cityId?: string
   ): Promise<{
-    candidates: Array<{ id: string; name: string }>
+    candidates: Array<{ id: string; name: string; score: number }>
     hasStrongCandidate: boolean
     reference: string
     notAPlace: boolean

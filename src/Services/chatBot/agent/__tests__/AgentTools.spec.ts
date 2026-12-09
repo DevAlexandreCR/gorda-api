@@ -39,7 +39,14 @@ describe('executeSearchPlace', () => {
   it('maps candidates through, passing through hasStrongCandidate', async () => {
     mockFindPlacesWithSuggestions.mockResolvedValue({
       candidates: [
-        { id: 'p1', name: 'Centro Comercial Unicentro', lat: 1, lng: 1, cityId: 'popayan' },
+        {
+          id: 'p1',
+          name: 'Centro Comercial Unicentro',
+          score: 1,
+          lat: 1,
+          lng: 1,
+          cityId: 'popayan',
+        },
       ],
       hasStrongCandidate: true,
       reference: '',
@@ -52,9 +59,60 @@ describe('executeSearchPlace', () => {
     const result = await executeSearchPlace(session as unknown as Session, 'unicentro', ledger)
 
     expect(result).toEqual({
-      candidates: [{ id: 'p1', name: 'Centro Comercial Unicentro', score: 0 }],
+      candidates: [{ id: 'p1', name: 'Centro Comercial Unicentro', score: 1 }],
       hasStrongCandidate: true,
+      reference: '',
+      notAPlace: false,
     })
+  })
+
+  it("carries the reference left over from the customer's text alongside the strong candidate", async () => {
+    // chatbot-agent-conversation spec, "Bounded place-search tool calling",
+    // scenario "Reference comes with the place".
+    mockFindPlacesWithSuggestions.mockResolvedValue({
+      candidates: [{ id: 'p-catay', name: 'Catay', score: 1, lat: 1, lng: 1, cityId: 'popayan' }],
+      hasStrongCandidate: true,
+      reference: 'edificio natura',
+      notAPlace: false,
+    })
+
+    const session = buildMockSession()
+    const ledger = new ToolCallLedger()
+
+    const result = await executeSearchPlace(
+      session as unknown as Session,
+      'Catay edificio natura',
+      ledger
+    )
+
+    expect(result).toEqual({
+      candidates: [{ id: 'p-catay', name: 'Catay', score: 1 }],
+      hasStrongCandidate: true,
+      reference: 'edificio natura',
+      notAPlace: false,
+    })
+  })
+
+  it('passes through an empty candidate list and notAPlace', async () => {
+    mockFindPlacesWithSuggestions.mockResolvedValue({
+      candidates: [],
+      hasStrongCandidate: false,
+      reference: '',
+      notAPlace: true,
+    })
+
+    const session = buildMockSession()
+    const ledger = new ToolCallLedger()
+
+    const result = await executeSearchPlace(session as unknown as Session, 'servicio', ledger)
+
+    expect(result).toEqual({
+      candidates: [],
+      hasStrongCandidate: false,
+      reference: '',
+      notAPlace: true,
+    })
+    expect(session.setState).toHaveBeenCalledWith({ pending_candidates: [] })
   })
 
   it('bounds candidates to 5', async () => {

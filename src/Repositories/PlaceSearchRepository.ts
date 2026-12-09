@@ -1,5 +1,6 @@
 import { Sequelize, QueryTypes } from 'sequelize'
 import {
+  PlaceMatcherCandidate,
   PlaceMatcherCatalogEntry,
   PlaceMatcherIndex,
   buildIndex,
@@ -25,7 +26,7 @@ interface SearchOptions {
 }
 
 export interface PlaceSearchResult {
-  candidates: PlaceMatcherCatalogEntry[]
+  candidates: PlaceMatcherCandidate[]
   hasStrongCandidate: boolean
   reference: string
   notAPlace: boolean

@@ -16,8 +16,18 @@ export interface PlaceMatcherCatalogEntry {
 
 export type PlaceMatchRule = 'phrase' | 'unique' | null
 
+// A catalog entry plus its ranking weight for this query, normalized to the
+// strongest match in the result (1 for the top candidate, 0 for no
+// distinctive overlap). The tool contract (`chatbot-agent-conversation`
+// spec, "Bounded place-search tool calling") exposes this as `score`; the
+// single strong candidate always scores 1 since it is the chosen match, not
+// one of several competing ones.
+export interface PlaceMatcherCandidate extends PlaceMatcherCatalogEntry {
+  score: number
+}
+
 export interface PlaceMatchResult {
-  candidates: PlaceMatcherCatalogEntry[]
+  candidates: PlaceMatcherCandidate[]
   hasStrongCandidate: boolean
   reference: string
   notAPlace: boolean
@@ -440,9 +450,12 @@ function extractReference(scoredPlace: ScoredPlace, queryTokens: string[]): stri
 
 /**
  * Up to 5 candidates (design D5): places named in the text first, then by
- * matched distinctive weight, duplicates by normalized name collapsed.
+ * matched distinctive weight, duplicates by normalized name collapsed. Each
+ * candidate carries a `score` (its matched distinctive weight normalized to
+ * the strongest one in this result) so the tool contract has a meaningful
+ * number to expose, not a placeholder.
  */
-function rankCandidates(scored: ScoredPlace[]): PlaceMatcherCatalogEntry[] {
+function rankCandidates(scored: ScoredPlace[]): PlaceMatcherCandidate[] {
   const eligible = scored.filter((s) => s.matchedDistinctWeight > 0)
   const ranked = [...eligible].sort((a, b) => {
     const aNamed = a.span !== null ? 1 : 0
@@ -454,12 +467,15 @@ function rankCandidates(scored: ScoredPlace[]): PlaceMatcherCatalogEntry[] {
     return a.indexed.normalizedName.length - b.indexed.normalizedName.length
   })
 
+  const maxWeight = ranked.reduce((max, s) => Math.max(max, s.matchedDistinctWeight), 0)
+
   const seen = new Set<string>()
-  const candidates: PlaceMatcherCatalogEntry[] = []
+  const candidates: PlaceMatcherCandidate[] = []
   for (const s of ranked) {
     if (seen.has(s.indexed.normalizedName)) continue
     seen.add(s.indexed.normalizedName)
-    candidates.push(s.indexed.entry)
+    const score = maxWeight > 0 ? Math.round((s.matchedDistinctWeight / maxWeight) * 100) / 100 : 0
+    candidates.push({ ...s.indexed.entry, score })
     if (candidates.length === MAX_CANDIDATES) break
   }
   return candidates
@@ -489,7 +505,7 @@ export function match(index: PlaceMatcherIndex, text: string): PlaceMatchResult 
   const strong = findStrongCandidate(scored, queryDistinctWords)
   if (strong) {
     return {
-      candidates: [strong.scored.indexed.entry],
+      candidates: [{ ...strong.scored.indexed.entry, score: 1 }],
       hasStrongCandidate: true,
       reference: extractReference(strong.scored, queryTokens),
       notAPlace: false,
