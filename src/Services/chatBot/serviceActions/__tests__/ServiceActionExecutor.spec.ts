@@ -11,7 +11,7 @@ jest.mock('../../deterministic/DeterministicHandlers', () => ({
   insistService: (...args: unknown[]) => mockInsistService(...args),
 }))
 
-const mockRebookExpiredService = jest.fn().mockResolvedValue(undefined)
+const mockRebookExpiredService = jest.fn().mockResolvedValue(false)
 jest.mock('../RebookService', () => ({
   rebookExpiredService: (...args: unknown[]) => mockRebookExpiredService(...args),
 }))
@@ -116,5 +116,83 @@ describe('executeServiceAction CONFIRM_CANCEL (fix F6)', () => {
 
     expect(sendMessage).not.toHaveBeenCalled()
     expect(mockGetSingleMessage).not.toHaveBeenCalled()
+  })
+})
+
+// Fix F7: executeServiceAction now reports back whether the action actually did
+// something, so callers (WhatsAppClient.runServiceActionStep, TurnDispatcher) can let
+// an unhandled INSIST tap fall through to ordinary processing instead of swallowing it.
+// Spec: chatbot-service-actions, "Late continue re-creates an expired service" —
+// scenarios "Continue after expiry" and "Too late".
+describe('executeServiceAction return value (fix F7)', () => {
+  const sendMessage = jest.fn().mockResolvedValue(undefined)
+  const logContext = {
+    wpClientId: 'wp-1',
+    chatId: '573001234567',
+    messageId: 'wamid.1',
+    hasSession: false,
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  it('INSIST with an active service: handled is true, rebookExpiredService is never consulted', async () => {
+    const handled = await executeServiceAction(
+      ServiceAction.INSIST,
+      'svc-1',
+      undefined,
+      sendMessage,
+      logContext
+    )
+
+    expect(handled).toBe(true)
+    expect(mockRebookExpiredService).not.toHaveBeenCalled()
+  })
+
+  it('INSIST with no active service and a live re-book ticket: handled is true (spec "Continue after expiry")', async () => {
+    mockRebookExpiredService.mockResolvedValue(true)
+
+    const handled = await executeServiceAction(
+      ServiceAction.INSIST,
+      null,
+      undefined,
+      sendMessage,
+      logContext
+    )
+
+    expect(handled).toBe(true)
+    expect(mockRebookExpiredService).toHaveBeenCalledWith(
+      logContext.wpClientId,
+      logContext.chatId,
+      undefined,
+      sendMessage
+    )
+  })
+
+  it('INSIST with no active service and no live re-book ticket: handled is false (spec "Too late")', async () => {
+    mockRebookExpiredService.mockResolvedValue(false)
+
+    const handled = await executeServiceAction(
+      ServiceAction.INSIST,
+      null,
+      undefined,
+      sendMessage,
+      logContext
+    )
+
+    expect(handled).toBe(false)
+  })
+
+  it('CANCEL is always handled, even with no active service', async () => {
+    const handled = await executeServiceAction(
+      ServiceAction.CANCEL,
+      null,
+      undefined,
+      sendMessage,
+      logContext
+    )
+
+    expect(handled).toBe(true)
   })
 })

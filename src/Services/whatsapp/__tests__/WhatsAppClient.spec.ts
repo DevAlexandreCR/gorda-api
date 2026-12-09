@@ -1658,6 +1658,31 @@ describe('WhatsAppClient.onMessageReceived service-action step (design D9/D13, t
     expect(client.sendMessage).toHaveBeenCalledTimes(1)
   })
 
+  // Fix F7, spec "Late continue re-creates an expired service" / scenario "Too late":
+  // an INSIST tap with no active service and no live re-book ticket must create
+  // nothing and be handled as an ordinary inbound message instead of being swallowed
+  // here. findActiveServiceId resolves null by this describe block's own beforeEach
+  // default, and no ticket was ever recorded for this chat id (RebookTicketStore is the
+  // real module in this file — see the onNewService describe block above). The message
+  // is marked processed only when the step actually handles it, so an unhandled tap must
+  // leave that to the ordinary path and let onMessageReceived reach isProcessableMsg
+  // instead of returning early.
+  it('chatBot line, no session, no active service and no live re-book ticket: INSIST creates nothing and the message continues to processing (spec "Too late")', async () => {
+    const { whatsAppClient } = buildClient({ chatBot: true, assistant: false })
+    const isProcessableSpy = jest.spyOn(whatsAppClient, 'isProcessableMsg')
+    const msg = buildMsg({
+      type: MessageTypes.INTERACTIVE,
+      body: 'INSIST',
+      interactiveReply: { type: 'button_reply', button_reply: { id: 'INSIST', title: 'Insistir' } },
+    })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(insistServiceMock).not.toHaveBeenCalled()
+    expect(MessageRepository.markProcessed).not.toHaveBeenCalled()
+    expect(isProcessableSpy).toHaveBeenCalledWith(msg)
+  })
+
   // Orchestrator follow-up fix, spec scenario "No active service": an ambiguous cancel
   // text with nothing booked must not ask "do you want to cancel?" either — nothing is
   // sent, nothing is executed, and no session is created. findActiveServiceId resolves

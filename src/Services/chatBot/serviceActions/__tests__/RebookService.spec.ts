@@ -100,23 +100,28 @@ describe('rebookExpiredService (design D13, task 7.5)', () => {
 
   // Spec scenario "Too late" / "Customer had canceled": with no live ticket, nothing is
   // created — covers both "the job never ticketed this expiry" and "the ticket aged out".
-  it('does nothing when there is no live ticket', async () => {
+  // Fix F7: also reports `handled: false` back, so ServiceActionExecutor's INSIST branch
+  // can let the caller treat the tap as an ordinary inbound message instead of swallowing it.
+  it('does nothing when there is no live ticket, and reports handled: false (fix F7)', async () => {
     mockConsumeRebookTicket.mockReturnValue(null)
 
-    await rebookExpiredService('wp-1', 'chat-1', undefined, mockSendMessage)
+    const handled = await rebookExpiredService('wp-1', 'chat-1', undefined, mockSendMessage)
 
     expect(ServiceRepository.create).not.toHaveBeenCalled()
     expect(mockCreateLinkedSession).not.toHaveBeenCalled()
+    expect(handled).toBe(false)
   })
 
   // Spec scenario "Continue after expiry", chatBot line, no session (WhatsAppClient's
   // session-less service-action step): creates the service at the same pickup place and
-  // links a new session to it through ChatBot's existing creation path.
+  // links a new session to it through ChatBot's existing creation path. Fix F7: reports
+  // `handled: true` back once a ticket was found and consumed.
   it('chatBot line, no session: creates the service and a linked REQUESTING_SERVICE session', async () => {
     mockConsumeRebookTicket.mockReturnValue(buildTicket())
 
-    await rebookExpiredService('wp-1', '573001234567', undefined, mockSendMessage)
+    const handled = await rebookExpiredService('wp-1', '573001234567', undefined, mockSendMessage)
 
+    expect(handled).toBe(true)
     expect(ServiceRepository.create).toHaveBeenCalledTimes(1)
     const capturedService = (ServiceRepository.create as jest.Mock).mock.calls[0][0]
     expect(capturedService.wp_client_id).toBe('wp-1')
@@ -145,14 +150,22 @@ describe('rebookExpiredService (design D13, task 7.5)', () => {
     expect(mockCreateLinkedSession).not.toHaveBeenCalled()
   })
 
-  // TurnDispatcher's unconditional INSIST short-circuit (design D9) always hands in the
+  // TurnDispatcher's unconditional INSIST call (design D9) always hands in the
   // session already running this turn — it must be linked directly, not duplicated.
+  // Fix F7: reports handled: true, so TurnDispatcher's turn short-circuits (spec
+  // "Continue after expiry" reached through a session instead of session-less).
   it('with a session already given, links the new service onto it instead of creating another session', async () => {
     mockConsumeRebookTicket.mockReturnValue(buildTicket())
     const session = buildMockSession()
 
-    await rebookExpiredService('wp-1', '573001234567', session as any, mockSendMessage)
+    const handled = await rebookExpiredService(
+      'wp-1',
+      '573001234567',
+      session as any,
+      mockSendMessage
+    )
 
+    expect(handled).toBe(true)
     expect(ServiceRepository.create).toHaveBeenCalledTimes(1)
     expect(session.assertTurnStillValid).toHaveBeenCalledTimes(1)
     expect(session.setService).toHaveBeenCalledWith('svc-new')

@@ -715,19 +715,20 @@ describe('dispatchTurn: service actions short-circuit before any flow is chosen 
     expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
   })
 
-  // INSIST keeps the pre-fix behavior: it always short-circuits, even with no bound
-  // service (task 7.5's re-book-ticket seam owns that case inside ServiceActionExecutor,
-  // not this fallthrough).
-  it('REQUESTING_SERVICE, no bound service: INSIST button still short-circuits (task 7.5 seam), never reaches the agent', async () => {
+  // Fix F7 (spec "Too late"): INSIST always calls executeServiceAction (task 7.5's
+  // re-book-ticket seam), but with no bound service and no live re-book ticket (this
+  // file never mocks RebookTicketStore, so the real in-memory map has nothing recorded
+  // for this chat), rebookExpiredService reports handled: false and the turn now falls
+  // through to the agent instead of dead-ending, exactly like the other no-bound-service
+  // fallthroughs above.
+  it('REQUESTING_SERVICE, no bound service, no live re-book ticket: INSIST button is not short-circuited, reaches the agent (spec "Too late")', async () => {
     setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
     const session = buildSession('REQUESTING_SERVICE', 'wp-1', null)
 
     await dispatchTurn(session, buttonMessage('INSIST'))
 
-    // ServiceActionExecutor's own no-op (no ticket to consume yet, task 7.5): it never
-    // calls insistService with a null id, but dispatchTurn still short-circuits and
-    // returns, so the turn never reaches the agent either.
     expect(insistServiceMock).not.toHaveBeenCalled()
-    expect(runAgentTurnMock).not.toHaveBeenCalled()
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
+    expect(runAgentTurnMock).toHaveBeenCalledWith(session, buttonMessage('INSIST'))
   })
 })

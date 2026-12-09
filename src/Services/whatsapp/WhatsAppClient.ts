@@ -259,8 +259,11 @@ export class WhatsAppClient {
   // see onMessageReceived's call site). Returns false, doing nothing, when the line has
   // neither chatBot nor assistant enabled (spec "Line without a bot mode"), when the
   // message type cannot carry an action, when a session already exists (TurnDispatcher
-  // owns that case instead), or when the message does not classify as an action at all,
-  // so ordinary traffic falls straight through to the unchanged isProcessableMsg path.
+  // owns that case instead), when the message does not classify as an action at all, or
+  // — fix F7 — when it classifies but executeServiceAction reports `handled: false` (an
+  // INSIST tap with no active service and no live re-book ticket, spec "Too late"): in
+  // every one of those cases the message falls straight through to the unchanged
+  // isProcessableMsg path instead of being swallowed here.
   private async runServiceActionStep(msg: WpMessageInterface): Promise<boolean> {
     if (!this.wpClient.chatBot && !this.wpClient.assistant) {
       return false
@@ -287,12 +290,16 @@ export class WhatsAppClient {
       }
     }
 
-    await executeServiceAction(action, serviceId, undefined, sendMessage, {
+    const handled = await executeServiceAction(action, serviceId, undefined, sendMessage, {
       wpClientId: this.wpClient.id,
       chatId: normalizedChatId,
       messageId: this.resolveInboundMessageId(msg.id),
       hasSession: false,
     })
+
+    if (!handled) {
+      return false
+    }
 
     await MessageRepository.markProcessed(this.wpClient.id, msg.id)
 

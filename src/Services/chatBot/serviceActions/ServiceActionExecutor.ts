@@ -14,10 +14,16 @@ export interface ServiceActionLogContext {
   hasSession: boolean
 }
 
+// Fix F7: logs unconditionally, one line per classified action, with a `handled`
+// flag — not "only actions that ran" — so the log stays a complete record of every
+// classified tap/text even when it did nothing (e.g. INSIST with no active service
+// and no live re-book ticket, spec "Too late"). `handled` is `true` for every
+// action except that one case: see executeServiceAction's own comment.
 function logServiceAction(
   context: ServiceActionLogContext,
   action: ServiceAction,
-  serviceId: string | null
+  serviceId: string | null,
+  handled: boolean
 ): void {
   console.log(
     JSON.stringify({
@@ -28,6 +34,7 @@ function logServiceAction(
       action,
       serviceId,
       hasSession: context.hasSession,
+      handled,
     })
   )
 }
@@ -60,11 +67,22 @@ function logServiceAction(
  *
  * Callers decide separately whether "no active service" should still count as
  * this step having run at all: `WhatsAppClient`'s session-less step always
- * calls this (and always logs, below) once a message classifies as an action,
- * swallowing it either way; `TurnDispatcher` instead skips calling this
- * entirely for CANCEL/CONFIRM_CANCEL/KEEP with no bound service, letting the
- * turn fall through to the normal flow instead (see its own comment) — so no
- * `service_action` line is logged for that case there.
+ * calls this (and always logs, below) once a message classifies as an action;
+ * `TurnDispatcher` instead skips calling this entirely for CANCEL/
+ * CONFIRM_CANCEL/KEEP with no bound service, letting the turn fall through to
+ * the normal flow instead (see its own comment) — so no `service_action` line
+ * is logged for that case there.
+ *
+ * Fix F7: returns whether the action actually did something (`handled`), so
+ * both callers can tell a swallowed action apart from one that classified but
+ * had nothing to act on. Every action is `handled: true` except INSIST with no
+ * bound service and no live re-book ticket (spec "Too late"/"Customer had
+ * canceled") — `rebookExpiredService` itself reports that case as `false`.
+ * When `handled` is `false`, the caller MUST let the message continue to
+ * ordinary processing instead of swallowing it: `WhatsAppClient.
+ * runServiceActionStep` falls through to `isProcessableMsg`/the chatbot path,
+ * and `TurnDispatcher` falls through to its own normal flow, the same way it
+ * already does for CANCEL/CONFIRM_CANCEL/KEEP with no bound service.
  */
 export async function executeServiceAction(
   action: ServiceAction,
@@ -72,7 +90,8 @@ export async function executeServiceAction(
   session: Session | undefined,
   sendMessage: SendMessage,
   logContext: ServiceActionLogContext
-): Promise<void> {
+): Promise<boolean> {
+  let handled = true
   switch (action) {
     case ServiceAction.CANCEL:
       if (serviceId) {
@@ -98,12 +117,18 @@ export async function executeServiceAction(
       if (serviceId) {
         await insistService(serviceId, session, sendMessage)
       } else {
-        await rebookExpiredService(logContext.wpClientId, logContext.chatId, session, sendMessage)
+        handled = await rebookExpiredService(
+          logContext.wpClientId,
+          logContext.chatId,
+          session,
+          sendMessage
+        )
       }
       break
     case ServiceAction.KEEP:
       break
   }
 
-  logServiceAction(logContext, action, serviceId)
+  logServiceAction(logContext, action, serviceId, handled)
+  return handled
 }

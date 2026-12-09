@@ -97,13 +97,15 @@ export async function dispatchTurn(session: Session, message: WpMessage): Promis
     // cancel/confirm/keep, and swallowing the turn here would silently drop a message a
     // normal flow should see — it falls through below instead (the agent, or the
     // assistant flow, interprets it as ordinary conversation). No `service_action` line
-    // is logged for that fallthrough case: this step never actually ran. INSIST keeps
-    // short-circuiting unconditionally — INSIST with no bound service is task 7.5's
-    // re-book-ticket seam (ServiceActionExecutor's own no-op), not a message the agent
-    // or assistant flow should ever see.
+    // is logged for that fallthrough case: this step never actually ran. INSIST always
+    // calls executeServiceAction too (task 7.5's re-book-ticket seam) — but fix F7:
+    // when it reports `handled: false` (no bound service AND no live re-book ticket,
+    // spec "Too late"/"Customer had canceled"), the tap did nothing at all, so the turn
+    // falls through to the normal flow below exactly like the no-bound-service
+    // fallthrough case above, instead of dead-ending here.
     const shortCircuits = action === ServiceAction.INSIST || Boolean(session.service_id)
     if (action && shortCircuits) {
-      await executeServiceAction(
+      const handled = await executeServiceAction(
         action,
         session.service_id,
         session,
@@ -115,7 +117,7 @@ export async function dispatchTurn(session: Session, message: WpMessage): Promis
           hasSession: true,
         }
       )
-      return
+      if (handled) return
     }
   }
 

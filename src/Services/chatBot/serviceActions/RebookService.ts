@@ -48,15 +48,24 @@ import { consumeRebookTicket } from './RebookTicketStore'
  * The new service is announced like any other new service — `functions`
  * writes the `new` RTDB notification and `onNewService` sends
  * `SERVICE_CREATED` — so nothing is sent from here on the success path.
+ *
+ * Fix F7: returns whether a ticket was actually found and consumed, so
+ * `ServiceActionExecutor` can report the INSIST action as handled or not —
+ * `false` (no ticket, spec "Too late"/"Customer had canceled") means the tap
+ * did nothing at all, and the caller must let the message fall through to
+ * ordinary processing instead of swallowing it. Once a ticket is found it is
+ * already deleted (`consumeRebookTicket`'s one-step read+delete), so every
+ * branch past that point returns `true` — the action ran, even on the
+ * failure-reporting path below, which still attempted the creation.
  */
 export async function rebookExpiredService(
   wpClientId: string,
   chatId: string,
   session: Session | undefined,
   sendMessage: SendMessage
-): Promise<void> {
+): Promise<boolean> {
   const ticket = consumeRebookTicket(wpClientId, chatId)
-  if (!ticket) return
+  if (!ticket) return false
 
   const dbService = await createService({
     wpClientId,
@@ -87,15 +96,16 @@ export async function rebookExpiredService(
         await reportCreationFailure(e)
         await session.setStatus(Session.STATUS_BOOKING)
       })
-    return
+    return true
   }
 
   const wpClient = Store.getInstance().wpClients[wpClientId]
-  if (!wpClient?.chatBot) return
+  if (!wpClient?.chatBot) return true
 
   const whatsappClient = Store.getInstance().getWhatsAppClient(wpClientId)
   await whatsappClient
     ?.getChatBot()
     ?.createLinkedSession(chatId, serviceId)
     ?.catch(reportCreationFailure)
+  return true
 }
