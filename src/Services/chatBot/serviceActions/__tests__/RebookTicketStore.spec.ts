@@ -1,4 +1,8 @@
-import { recordRebookTicket, consumeRebookTicket, invalidateRebookTicket } from '../RebookTicketStore'
+import {
+  recordRebookTicket,
+  consumeRebookTicket,
+  invalidateRebookTicket,
+} from '../RebookTicketStore'
 import { PlaceInterface } from '../../../../Interfaces/PlaceInterface'
 
 const place: PlaceInterface = {
