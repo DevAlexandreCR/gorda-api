@@ -7,7 +7,7 @@ import { runAgentTurn } from './agent/AgentTurn'
 import { runLocationAssistantTurn } from './assistant/LocationAssistantFlow'
 import { sendGatedMessage } from './TurnSupport'
 import { handleInTripMessage } from './deterministic/DeterministicHandlers'
-import { classifyServiceAction } from './serviceActions/ServiceActionClassifier'
+import { classifyServiceAction, ServiceAction } from './serviceActions/ServiceActionClassifier'
 import { executeServiceAction } from './serviceActions/ServiceActionExecutor'
 
 // Design D7: while a service exists, a merged turn made only of courtesy/acknowledgment
@@ -53,7 +53,18 @@ export async function dispatchTurn(session: Session, message: WpMessage): Promis
 
   if (wpClient?.chatBot || wpClient?.assistant) {
     const action = classifyServiceAction(message)
-    if (action) {
+    // Follow-up to the initial D9 wiring: CANCEL/CONFIRM_CANCEL/KEEP only short-circuit
+    // when the session actually has a bound service. With none (e.g. "cancela, mejor
+    // otro día" from a BOOKING session before any service exists), there is nothing to
+    // cancel/confirm/keep, and swallowing the turn here would silently drop a message a
+    // normal flow should see — it falls through below instead (the agent, or the
+    // assistant flow, interprets it as ordinary conversation). No `service_action` line
+    // is logged for that fallthrough case: this step never actually ran. INSIST keeps
+    // short-circuiting unconditionally — INSIST with no bound service is task 7.5's
+    // re-book-ticket seam (ServiceActionExecutor's own no-op), not a message the agent
+    // or assistant flow should ever see.
+    const shortCircuits = action === ServiceAction.INSIST || Boolean(session.service_id)
+    if (action && shortCircuits) {
       await executeServiceAction(
         action,
         session.service_id,

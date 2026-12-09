@@ -41,14 +41,27 @@ function logServiceAction(
  *
  * - `CANCEL` cancels the service and sends nothing itself: `CANCELED` stays
  *   event-driven through the existing notification/`serviceChanged` paths
- *   (design D13, task 7.6).
+ *   (design D13, task 7.6). With no active service there is nothing to
+ *   cancel — a no-op (spec "No active service": nothing executed, nothing
+ *   sent). `cancelService` already no-ops safely on a null id; the guard here
+ *   keeps that contract explicit at this layer too, symmetric with the other
+ *   three actions below.
  * - `CONFIRM_CANCEL` leaves the service untouched and sends the confirmation
- *   prompt, only when it is enabled.
+ *   prompt, only when it is enabled and there is an active service — with
+ *   none, asking "do you want to cancel?" would be answering a question the
+ *   customer never asked (same "No active service" scenario).
  * - `INSIST` re-queues and sends `INSISTING` only when there is an active
  *   service to re-queue. Re-creating a just-expired service with none is task
- *   7.5's re-book-ticket hook; until then this is a clean no-op, matching the
- *   "No active service" scenario (nothing executed, nothing sent).
+ *   7.5's re-book-ticket hook; until then this is a clean no-op.
  * - `KEEP` is a pure no-op: the service stays active and nothing is sent.
+ *
+ * Callers decide separately whether "no active service" should still count as
+ * this step having run at all: `WhatsAppClient`'s session-less step always
+ * calls this (and always logs, below) once a message classifies as an action,
+ * swallowing it either way; `TurnDispatcher` instead skips calling this
+ * entirely for CANCEL/CONFIRM_CANCEL/KEEP with no bound service, letting the
+ * turn fall through to the normal flow instead (see its own comment) — so no
+ * `service_action` line is logged for that case there.
  */
 export async function executeServiceAction(
   action: ServiceAction,
@@ -59,12 +72,16 @@ export async function executeServiceAction(
 ): Promise<void> {
   switch (action) {
     case ServiceAction.CANCEL:
-      await cancelService(serviceId, session)
+      if (serviceId) {
+        await cancelService(serviceId, session)
+      }
       break
     case ServiceAction.CONFIRM_CANCEL: {
-      const message = Messages.getSingleMessage(MessagesEnum.CONFIRM_CANCEL)
-      if (message.enabled) {
-        await sendMessage(message)
+      if (serviceId) {
+        const message = Messages.getSingleMessage(MessagesEnum.CONFIRM_CANCEL)
+        if (message.enabled) {
+          await sendMessage(message)
+        }
       }
       break
     }

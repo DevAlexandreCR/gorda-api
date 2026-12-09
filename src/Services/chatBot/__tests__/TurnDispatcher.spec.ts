@@ -69,13 +69,13 @@ function setWpClient(id: string, config: WpClientFixture | undefined): void {
   }
 }
 
-function buildSession(status: string, wpClientId = 'wp-1') {
+function buildSession(status: string, wpClientId = 'wp-1', serviceId: string | null = 'svc-1') {
   return {
     id: 'session-1',
     status,
     wp_client_id: wpClientId,
     chat_id: 'chat-1',
-    service_id: 'svc-1',
+    service_id: serviceId,
   } as unknown as import('../../../Models/Session').default
 }
 
@@ -563,5 +563,64 @@ describe('dispatchTurn: service actions short-circuit before any flow is chosen 
 
     expect(cancelServiceMock).not.toHaveBeenCalled()
     expect(sendGatedMessageMock).not.toHaveBeenCalled()
+  })
+
+  // Orchestrator follow-up fix: a classified CANCEL/CONFIRM_CANCEL/KEEP with no service
+  // bound to the session must not be silently swallowed — it falls through to the
+  // normal flow instead (spec "No active service" is about there being nothing to act
+  // on, not about dropping the message). BOOKING never has a bound service yet, so
+  // "cancela" there reaches the agent, which can interpret "cancela, mejor otro día" on
+  // its own terms.
+  it('BOOKING, no bound service: "cancela" is not short-circuited and reaches the agent instead', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('BOOKING', 'wp-1', null)
+
+    await dispatchTurn(session, textMessage('cancela'))
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(sendGatedMessageMock).not.toHaveBeenCalled()
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
+    expect(runAgentTurnMock).toHaveBeenCalledWith(session, textMessage('cancela'))
+  })
+
+  // Same follow-up: an ambiguous cancel text with no bound service must not ask "do you
+  // want to cancel?" either — it also falls through to the agent.
+  it('REQUESTING_SERVICE, no bound service: ambiguous cancel text is not short-circuited, no CONFIRM_CANCEL sent', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE', 'wp-1', null)
+
+    await dispatchTurn(session, textMessage('¿se puede cancelar?'))
+
+    expect(sendGatedMessageMock).not.toHaveBeenCalled()
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
+  })
+
+  // KEEP only ever arrives as a reply to a CONFIRM_CANCEL prompt we sent for an active
+  // service, but the same "no bound service → fall through" rule still applies to it.
+  it('REQUESTING_SERVICE, no bound service: KEEP button is not short-circuited, reaches the agent', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE', 'wp-1', null)
+
+    await dispatchTurn(session, buttonMessage('KEEP'))
+
+    expect(sendGatedMessageMock).not.toHaveBeenCalled()
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
+  })
+
+  // INSIST keeps the pre-fix behavior: it always short-circuits, even with no bound
+  // service (task 7.5's re-book-ticket seam owns that case inside ServiceActionExecutor,
+  // not this fallthrough).
+  it('REQUESTING_SERVICE, no bound service: INSIST button still short-circuits (task 7.5 seam), never reaches the agent', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: false })
+    const session = buildSession('REQUESTING_SERVICE', 'wp-1', null)
+
+    await dispatchTurn(session, buttonMessage('INSIST'))
+
+    // ServiceActionExecutor's own no-op (no ticket to consume yet, task 7.5): it never
+    // calls insistService with a null id, but dispatchTurn still short-circuits and
+    // returns, so the turn never reaches the agent either.
+    expect(insistServiceMock).not.toHaveBeenCalled()
+    expect(runAgentTurnMock).not.toHaveBeenCalled()
   })
 })

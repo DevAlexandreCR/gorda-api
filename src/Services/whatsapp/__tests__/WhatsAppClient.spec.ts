@@ -1396,6 +1396,21 @@ describe('WhatsAppClient.onMessageReceived service-action step (design D9/D13, t
     expect(chatBot.processMessage).not.toHaveBeenCalled()
   })
 
+  // Orchestrator follow-up fix, spec scenario "No active service": an ambiguous cancel
+  // text with nothing booked must not ask "do you want to cancel?" either — nothing is
+  // sent, nothing is executed, and no session is created. findActiveServiceId resolves
+  // null by the describe block's own beforeEach default.
+  it('chatBot line, no session, no active service: ambiguous cancel text sends nothing', async () => {
+    const { whatsAppClient, client, chatBot } = buildClient({ chatBot: true, assistant: false })
+    const msg = buildMsg({ type: MessageTypes.TEXT, body: '¿se puede cancelar?' })
+
+    await whatsAppClient.onMessageReceived(msg)
+
+    expect(cancelServiceMock).not.toHaveBeenCalled()
+    expect(client.sendMessage).not.toHaveBeenCalled()
+    expect(chatBot.processMessage).not.toHaveBeenCalled()
+  })
+
   // The inbound row is marked processed directly (task 7.4): no session (and therefore
   // no conversation turn) is ever created for a session-less action.
   it('marks the inbound row processed for a session-less action', async () => {
