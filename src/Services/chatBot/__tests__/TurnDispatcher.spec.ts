@@ -269,7 +269,7 @@ describe('dispatchTurn: chatBot line, SERVICE_IN_PROGRESS', () => {
     }
   )
 
-  it.each(messageKinds)(
+  it.each(messageKinds.filter(([label]) => label !== 'location'))(
     '%s with agentInTrip on: runs the agent turn, never the deterministic handler',
     async (_label, build) => {
       setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: true })
@@ -283,6 +283,46 @@ describe('dispatchTurn: chatBot line, SERVICE_IN_PROGRESS', () => {
       expect(handleInTripMessageMock).not.toHaveBeenCalled()
     }
   )
+
+  // Design D7 is status-agnostic ("while a service exists"): the silence check also
+  // applies in SERVICE_IN_PROGRESS when agentInTrip is enabled, since that is the only
+  // case where this status would otherwise reach the agent.
+  it('real question during a trip (agentInTrip on): runs the agent turn', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: true })
+    const session = buildSession('SERVICE_IN_PROGRESS')
+    const message = textMessage('¿ya va a llegar?')
+
+    await dispatchTurn(session, message)
+
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
+    expect(runAgentTurnMock).toHaveBeenCalledWith(session, message)
+    expect(handleInTripMessageMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['dale', 'gracias', 'ok me avisas'])(
+    'courtesy during a trip ("%s", agentInTrip on): no reply and no model call (design D7)',
+    async (body) => {
+      setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: true })
+      const session = buildSession('SERVICE_IN_PROGRESS')
+      const message = textMessage(body)
+
+      await dispatchTurn(session, message)
+
+      expect(runAgentTurnMock).not.toHaveBeenCalled()
+      expect(handleInTripMessageMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it('location-only turn during a trip (agentInTrip on): no reply and no model call (design D7)', async () => {
+    setWpClient('wp-1', { chatBot: true, assistant: false, agentInTrip: true })
+    const session = buildSession('SERVICE_IN_PROGRESS')
+    const message = locationMessage()
+
+    await dispatchTurn(session, message)
+
+    expect(runAgentTurnMock).not.toHaveBeenCalled()
+    expect(handleInTripMessageMock).not.toHaveBeenCalled()
+  })
 })
 
 describe('dispatchTurn: neither flag set (or unknown line) is a no-op', () => {

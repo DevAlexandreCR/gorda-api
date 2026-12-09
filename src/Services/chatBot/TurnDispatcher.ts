@@ -37,10 +37,12 @@ function isSilentTurn(message: WpMessage): boolean {
  * REQUESTING_SERVICE, which are short-circuited deterministically without a
  * model call (free text "cancelar" still reaches the agent, which owns its
  * own cancel_service action there); a merged turn that is only courtesy or
- * only a location is silenced the same way once a service exists (design
- * D7), without reaching the agent; SERVICE_IN_PROGRESS on a chatBot line
- * runs the agent only when agentInTrip is enabled, otherwise falls back to
- * the cancel-only deterministic handler. Neither flag set is a no-op.
+ * only a location is silenced the same way once a service exists — in
+ * REQUESTING_SERVICE, and in SERVICE_IN_PROGRESS when agentInTrip is
+ * enabled (design D7, status-agnostic: "while a service exists") — without
+ * reaching the agent; SERVICE_IN_PROGRESS on a chatBot line runs the agent
+ * only when agentInTrip is enabled, otherwise falls back to the cancel-only
+ * deterministic handler. Neither flag set is a no-op.
  */
 export async function dispatchTurn(session: Session, message: WpMessage): Promise<void> {
   if (session.status === Session.STATUS_SUPPORT || session.status === Session.STATUS_COMPLETED) {
@@ -60,6 +62,9 @@ export async function dispatchTurn(session: Session, message: WpMessage): Promis
 
   if (session.status === Session.STATUS_SERVICE_IN_PROGRESS) {
     if (wpClient.agentInTrip) {
+      if (session.service_id && isSilentTurn(message)) {
+        return
+      }
       await runAgentTurn(session, message)
     } else {
       await handleInTripMessage(session, message)
