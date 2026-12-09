@@ -29,8 +29,10 @@ jest.mock('../../Services/firebase/Database', () => {
   // `.child(serviceId).child('comment').transaction(fn)` round-trips through
   // the same `fn` the real repository passes, exactly like firebase-admin's
   // transaction(current) => next | undefined contract (DriverRepository.spec
-  // precedent): returning `undefined` aborts with no write.
-  const nodeValues = new Map<string, string | null>()
+  // precedent): returning `undefined` aborts with no write. Values are `unknown`
+  // (not just `string | null`) because `requeueIfPending` (fix, validator finding
+  // L1) transacts over the whole service node (an object), not a single field.
+  const nodeValues = new Map<string, unknown>()
 
   function keyFor(params: QueryParams): string {
     return `${params.orderBy ?? ''}:${params.equalTo ?? ''}`
@@ -62,7 +64,7 @@ jest.mock('../../Services/firebase/Database', () => {
           },
         })
       },
-      transaction: async (updateFn: (current: string | null) => string | null | undefined) => {
+      transaction: async (updateFn: (current: unknown) => unknown | undefined) => {
         const current = nodeValues.has(path) ? (nodeValues.get(path) ?? null) : null
         const next = updateFn(current)
         if (next === undefined) {
@@ -84,7 +86,7 @@ jest.mock('../../Services/firebase/Database', () => {
         queryResults.set(`${orderBy}:${equalTo}`, records)
       },
       __clearQueryResults: () => queryResults.clear(),
-      __setNodeValue: (path: string, value: string | null) => {
+      __setNodeValue: (path: string, value: unknown) => {
         nodeValues.set(path, value)
       },
       __getNodeValue: (path: string) => nodeValues.get(path) ?? null,
@@ -366,5 +368,62 @@ describe('ServiceRepository.cancelIfActive (fix F4)', () => {
     const canceled = await ServiceRepository.cancelIfActive('svc-missing')
 
     expect(canceled).toBe(false)
+  })
+})
+
+// Fix (validator finding L1): an INSIST tap queued against a stale bound service
+// (already terminal by the time the transaction runs) must not bump `created_at`.
+// Same conditional-transaction shape as cancelIfActive: the update function reads
+// the live service node and only commits a bumped `created_at` while `status` is
+// still `pending`.
+describe('ServiceRepository.requeueIfPending (validator finding L1)', () => {
+  beforeEach(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__clearNodeValues()
+  })
+
+  it('bumps created_at on a pending service and reports the write committed', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-1', { status: 'pending', created_at: 1000 })
+
+    const requeued = await ServiceRepository.requeueIfPending('svc-1', 2000)
+
+    expect(requeued).toBe(true)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((Database as any).__getNodeValue('svc-1')).toEqual({
+      status: 'pending',
+      created_at: 2000,
+    })
+  })
+
+  // The regression this fix addresses: a canceled service must not have its
+  // created_at bumped, and must not report the write as committed.
+  it('does not bump created_at on a canceled service, and reports the write did not commit', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-1', { status: 'canceled', created_at: 1000 })
+
+    const requeued = await ServiceRepository.requeueIfPending('svc-1', 2000)
+
+    expect(requeued).toBe(false)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((Database as any).__getNodeValue('svc-1')).toEqual({
+      status: 'canceled',
+      created_at: 1000,
+    })
+  })
+
+  it('does not bump created_at on a terminated service, and reports the write did not commit', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(Database as any).__setNodeValue('svc-1', { status: 'terminated', created_at: 1000 })
+
+    const requeued = await ServiceRepository.requeueIfPending('svc-1', 2000)
+
+    expect(requeued).toBe(false)
+  })
+
+  it('does not commit when the service does not exist at all', async () => {
+    const requeued = await ServiceRepository.requeueIfPending('svc-missing', 2000)
+
+    expect(requeued).toBe(false)
   })
 })

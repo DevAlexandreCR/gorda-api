@@ -1,5 +1,4 @@
 import Session from '../../../Models/Session'
-import Service from '../../../Models/Service'
 import ServiceRepository from '../../../Repositories/ServiceRepository'
 import MessageHelper from '../../../Helpers/MessageHelper'
 import * as Messages from '../Messages'
@@ -9,7 +8,6 @@ import { MessageTypes } from '../../whatsapp/constants/MessageTypes'
 import { ChatBotMessage } from '../../../Types/ChatBotMessage'
 import { Store } from '../../store/Store'
 import dayjs from 'dayjs'
-import Database from '../../firebase/Database'
 import { interactiveReplyId } from '../../whatsapp/interactive/interactiveReplyId'
 
 // Same injection pattern as ServiceBooking.bookService (task 2.6): callers
@@ -17,14 +15,6 @@ import { interactiveReplyId } from '../../whatsapp/interactive/interactiveReplyI
 // decoupled from ResponseContract/TurnSupport and is reusable by the
 // dispatcher (task 3.1) and the agent executor (task 2.7).
 export type SendMessage = (message: ChatBotMessage) => Promise<void>
-
-async function loadServiceById(serviceId: string | null): Promise<Service | null> {
-  if (!serviceId) return null
-  const record = await ServiceRepository.findServiceById(serviceId)
-  const service = new Service()
-  Object.assign(service, record)
-  return service
-}
 
 function interactiveButtonId(message: WpMessage): string {
   if (message.type === MessageTypes.INTERACTIVE) {
@@ -95,28 +85,40 @@ export async function cancelService(
  * `session` is optional (design D9/D13): session-less callers (task 7.4)
  * still get the `INSISTING` send, just without the timeout-clearing step,
  * which needs the session's `wp_client_id`/`chat_id`.
+ *
+ * Fix (validator finding L1): `ServiceRepository.requeueIfPending` only commits
+ * the bumped `created_at` when the service's live status is still `pending` —
+ * same conditional-transaction shape as `cancelIfActive` (fix F4). A queued
+ * INSIST against a session whose bound `service_id` is stale (the service
+ * already reached a terminal status — e.g. a COMPLETED/SUPPORT session's old
+ * service — while the turn was in flight) can no longer bump that service's
+ * `created_at` or get an `INSISTING` send out of it: the timeout-clearing
+ * step and the send both only run once the requeue actually committed, so a
+ * non-pending (or missing) service is treated exactly like "no active
+ * service" — nothing happens, and the caller's own fallback (e.g.
+ * `ServiceActionExecutor`'s re-book-ticket path) is what gets a chance next.
  */
 export async function insistService(
   serviceId: string | null,
   session?: Session,
   sendMessage?: SendMessage
-): Promise<void> {
-  const service = await loadServiceById(serviceId)
-  if (service?.id) {
-    const newCreatedAt = dayjs().unix()
-    service.created_at = newCreatedAt
-    await Database.dbServices().child(service.id).update({ created_at: newCreatedAt })
+): Promise<boolean> {
+  if (!serviceId) return false
 
-    if (session) {
-      const whatsappClient = Store.getInstance().getWhatsAppClient(session.wp_client_id)
-      if (whatsappClient) {
-        whatsappClient.cancelTimeout(service.id, session.chat_id)
-      }
+  const requeued = await ServiceRepository.requeueIfPending(serviceId, dayjs().unix())
+  if (!requeued) return false
+
+  if (session) {
+    const whatsappClient = Store.getInstance().getWhatsAppClient(session.wp_client_id)
+    if (whatsappClient) {
+      whatsappClient.cancelTimeout(serviceId, session.chat_id)
     }
   }
   if (sendMessage) {
     await sendMessage(Messages.getSingleMessage(MessagesEnum.INSISTING))
   }
+
+  return true
 }
 
 /**

@@ -59,10 +59,14 @@ function logServiceAction(
  *   none, asking "do you want to cancel?" would be answering a question the
  *   customer never asked (same "No active service" scenario).
  * - `INSIST` re-queues and sends `INSISTING` only when there is an active
- *   service to re-queue. With none, it instead tries to consume a re-book
- *   ticket CancelPendingServicesJob may have left for this line/client
- *   (design D13 "Re-booking after expiry", task 7.5); with no live ticket
- *   either, this is a clean no-op, same as before.
+ *   service to re-queue AND `insistService` actually commits the requeue
+ *   (fix, validator finding L1: it won't when the bound service id is stale —
+ *   already terminal by the time this turn runs). Whenever that didn't
+ *   happen — no bound service id, or a bound id that failed to requeue — this
+ *   instead tries to consume a re-book ticket CancelPendingServicesJob may
+ *   have left for this line/client (design D13 "Re-booking after expiry",
+ *   task 7.5); with no live ticket either, this is a clean no-op, same as
+ *   before.
  * - `KEEP` is a pure no-op: the service stays active and nothing is sent.
  *
  * Callers decide separately whether "no active service" should still count as
@@ -113,10 +117,13 @@ export async function executeServiceAction(
       }
       break
     }
-    case ServiceAction.INSIST:
-      if (serviceId) {
-        await insistService(serviceId, session, sendMessage)
-      } else {
+    case ServiceAction.INSIST: {
+      // Fix (validator finding L1): a bound service id no longer guarantees
+      // insistService actually did anything — it only commits while the
+      // service is still pending. A bound-but-stale id is treated exactly
+      // like no bound id: fall through to the re-book-ticket path below.
+      const requeued = serviceId ? await insistService(serviceId, session, sendMessage) : false
+      if (!requeued) {
         handled = await rebookExpiredService(
           logContext.wpClientId,
           logContext.chatId,
@@ -125,6 +132,7 @@ export async function executeServiceAction(
         )
       }
       break
+    }
     case ServiceAction.KEEP:
       break
   }

@@ -130,6 +130,26 @@ class ServiceRepository {
     return result.committed
   }
 
+  // Fix (validator finding L1): an INSIST tap queued against a session whose bound
+  // `service_id` is stale (the service already reached a terminal status — canceled,
+  // terminated — while the turn was in flight) must not bump that service's
+  // `created_at` or make `insistService` send `INSISTING` for it. Same conditional-
+  // transaction shape as `cancelIfActive`: the update function reads the live service
+  // node and aborts with no write (returns `undefined`) unless `status` is still
+  // `pending`, so the status check and the `created_at` write are atomic — no
+  // read-then-write race window. The whole node round-trips through the transaction
+  // (not just `created_at`) because the guard needs to read a sibling field.
+  public async requeueIfPending(serviceId: string, createdAt: number): Promise<boolean> {
+    const result = await Database.dbServices()
+      .child(serviceId)
+      .transaction((current: ServiceInterface | null) => {
+        if (!current || current.status !== 'pending') return undefined
+        return { ...current, created_at: createdAt }
+      })
+
+    return result.committed
+  }
+
   private async findMostRecentServiceIdByStatus(
     status: string,
     clientId: string,

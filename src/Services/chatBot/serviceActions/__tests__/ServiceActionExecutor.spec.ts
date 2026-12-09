@@ -5,7 +5,10 @@
 // sending nothing, so executeServiceAction's CONFIRM_CANCEL branch must only
 // send a message that really is the CONFIRM_CANCEL row.
 const mockCancelService = jest.fn().mockResolvedValue(undefined)
-const mockInsistService = jest.fn().mockResolvedValue(undefined)
+// insistService now reports whether the requeue actually committed (fix, validator
+// finding L1); default to `true` here so existing INSIST-with-a-bound-service tests
+// keep their original "handled" behavior unless a test overrides it.
+const mockInsistService = jest.fn().mockResolvedValue(true)
 jest.mock('../../deterministic/DeterministicHandlers', () => ({
   cancelService: (...args: unknown[]) => mockCancelService(...args),
   insistService: (...args: unknown[]) => mockInsistService(...args),
@@ -148,6 +151,32 @@ describe('executeServiceAction return value (fix F7)', () => {
 
     expect(handled).toBe(true)
     expect(mockRebookExpiredService).not.toHaveBeenCalled()
+  })
+
+  // Fix (validator finding L1): a bound service id no longer guarantees insistService
+  // did anything — it only commits while the service is still pending. A stale bound
+  // id (already terminal, e.g. the session completed/went to SUPPORT while the turn
+  // was in flight) must fall through to the re-book-ticket path exactly like no bound
+  // id at all, instead of dead-ending with `handled: true` and nothing actually sent.
+  it('INSIST with a bound service that insistService could not requeue: falls through to rebookExpiredService', async () => {
+    mockInsistService.mockResolvedValue(false)
+    mockRebookExpiredService.mockResolvedValue(true)
+
+    const handled = await executeServiceAction(
+      ServiceAction.INSIST,
+      'svc-1',
+      undefined,
+      sendMessage,
+      logContext
+    )
+
+    expect(handled).toBe(true)
+    expect(mockRebookExpiredService).toHaveBeenCalledWith(
+      logContext.wpClientId,
+      logContext.chatId,
+      undefined,
+      sendMessage
+    )
   })
 
   it('INSIST with no active service and a live re-book ticket: handled is true (spec "Continue after expiry")', async () => {

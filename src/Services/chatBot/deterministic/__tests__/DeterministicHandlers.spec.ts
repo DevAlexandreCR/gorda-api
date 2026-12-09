@@ -6,25 +6,15 @@ jest.mock('../../../../Models/Session', () => ({
   default: { STATUS_COMPLETED: 'completed' },
 }))
 
-jest.mock('../../../../Models/Service', () => ({
-  __esModule: true,
-  default: class MockService {
-    id?: string
-    created_at?: number
-    status?: string
-  },
-}))
-
 jest.mock('../../../../Repositories/ServiceRepository', () => ({
   findServiceById: jest.fn(),
   appendComment: jest.fn(),
   // Fix F4: the conditional status update cancelService now goes through
   // instead of an unconditional Service.cancel().
   cancelIfActive: jest.fn(),
-}))
-
-jest.mock('../../../firebase/Database', () => ({
-  dbServices: jest.fn(),
+  // Fix (validator finding L1): insistService's conditional requeue now goes
+  // through this instead of an unconditional Database update.
+  requeueIfPending: jest.fn(),
 }))
 
 const mockCancelTimeout = jest.fn()
@@ -52,7 +42,6 @@ jest.mock('../../Messages', () => ({
 
 import ServiceRepository from '../../../../Repositories/ServiceRepository'
 import * as Messages from '../../Messages'
-import Database from '../../../firebase/Database'
 import { WpMessage } from '../../../../Types/WpMessage'
 import { MessageTypes } from '../../../whatsapp/constants/MessageTypes'
 import { MessagesEnum } from '../../MessagesEnum'
@@ -125,15 +114,9 @@ describe('DeterministicHandlers', () => {
 
   beforeEach(() => {
     jest.clearAllMocks()
-    ;(ServiceRepository.findServiceById as jest.Mock).mockResolvedValue({
-      id: 'svc-1',
-      status: 'pending',
-    })
     ;(ServiceRepository.appendComment as jest.Mock).mockResolvedValue(true)
     ;(ServiceRepository.cancelIfActive as jest.Mock).mockResolvedValue(true)
-    ;(Database.dbServices as jest.Mock).mockReturnValue({
-      child: jest.fn().mockReturnValue({ update: jest.fn().mockResolvedValue(undefined) }),
-    })
+    ;(ServiceRepository.requeueIfPending as jest.Mock).mockResolvedValue(true)
   })
 
   it('never imports the agent module or an OpenAI client (no model calls on these paths)', () => {
@@ -212,32 +195,53 @@ describe('DeterministicHandlers', () => {
   })
 
   describe('insistService', () => {
-    it('bumps created_at, clears the pending timeout and sends INSISTING', async () => {
+    it('requeues the service, clears the pending timeout and sends INSISTING', async () => {
       const session = buildSession('svc-1')
 
-      await insistService(session.service_id, session as any, mockSendMessage)
+      const requeued = await insistService(session.service_id, session as any, mockSendMessage)
 
+      expect(requeued).toBe(true)
+      expect(ServiceRepository.requeueIfPending).toHaveBeenCalledWith('svc-1', expect.any(Number))
       expect(mockCancelTimeout).toHaveBeenCalledWith('svc-1', session.chat_id)
       expect(mockSendMessage).toHaveBeenCalledTimes(1)
       const sentMessage = mockSendMessage.mock.calls[0][0]
       expect(sentMessage.id).toBe(MessagesEnum.INSISTING)
     })
 
-    it('still sends INSISTING when there is no active service', async () => {
+    it('does nothing when there is no bound service id', async () => {
       const session = buildSession(null)
 
-      await insistService(session.service_id, session as any, mockSendMessage)
+      const requeued = await insistService(session.service_id, session as any, mockSendMessage)
 
+      expect(requeued).toBe(false)
+      expect(ServiceRepository.requeueIfPending).not.toHaveBeenCalled()
       expect(mockCancelTimeout).not.toHaveBeenCalled()
-      expect(mockSendMessage).toHaveBeenCalledTimes(1)
+      expect(mockSendMessage).not.toHaveBeenCalled()
     })
 
-    // Design D9/D13 (task 7.2): bumps the service without clearing any
+    // Fix (validator finding L1): a queued INSIST against a session whose bound
+    // service_id is stale (the service already reached a terminal status while the
+    // turn was in flight) must not clear any timeout or send INSISTING — the
+    // conditional requeue didn't commit, so this is treated exactly like no active
+    // service at all.
+    it('does not clear the timeout or send INSISTING when the service is no longer pending', async () => {
+      ;(ServiceRepository.requeueIfPending as jest.Mock).mockResolvedValue(false)
+      const session = buildSession('svc-1')
+
+      const requeued = await insistService(session.service_id, session as any, mockSendMessage)
+
+      expect(requeued).toBe(false)
+      expect(mockCancelTimeout).not.toHaveBeenCalled()
+      expect(mockSendMessage).not.toHaveBeenCalled()
+    })
+
+    // Design D9/D13 (task 7.2): requeues the service without clearing any
     // session-bound timeout (there is no session to read wp_client_id/chat_id
     // from), and still sends INSISTING when a send function is given.
-    it('bumps created_at without a session, and skips the timeout clear', async () => {
-      await insistService('svc-1', undefined, mockSendMessage)
+    it('requeues without a session, and skips the timeout clear', async () => {
+      const requeued = await insistService('svc-1', undefined, mockSendMessage)
 
+      expect(requeued).toBe(true)
       expect(mockCancelTimeout).not.toHaveBeenCalled()
       expect(mockSendMessage).toHaveBeenCalledTimes(1)
     })
@@ -245,8 +249,9 @@ describe('DeterministicHandlers', () => {
     it('does nothing when no send function is given', async () => {
       const session = buildSession('svc-1')
 
-      await insistService(session.service_id, session as any)
+      const requeued = await insistService(session.service_id, session as any)
 
+      expect(requeued).toBe(true)
       expect(mockCancelTimeout).toHaveBeenCalledWith('svc-1', session.chat_id)
       expect(mockSendMessage).not.toHaveBeenCalled()
     })

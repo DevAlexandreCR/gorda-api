@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Rewrite the affected sections of `agent/prompts/agent.md` and `api/agents.md` for the new pipeline: automatic booking, pin booking without a reference, status-scoped tools, `add_service_note`, and catalog-only cancel/insist turns.
 
+### Fixed
+
+- `ServiceRepository.requeueIfPending` (same conditional-transaction shape as `cancelIfActive`) only bumps `created_at` while the service is still `pending`; `insistService` now reports whether the requeue committed and sends `INSISTING` only then, and `ServiceActionExecutor`'s INSIST branch falls through to the re-book-ticket path whenever it didn't — a queued INSIST tap can no longer bump or re-announce a service that already reached a terminal status.
+
 ### Removed
 
 - Remove the agent's `set_place_from_location` action and the pending-pin / `awaiting` session state (older state documents remain loadable): a GPS pin now books directly instead of waiting to be confirmed.

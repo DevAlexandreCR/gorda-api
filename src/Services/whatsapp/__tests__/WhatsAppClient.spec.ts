@@ -147,7 +147,11 @@ jest.mock('../../../Repositories/MessageRepository', () => ({
 // function), not on cancelService/insistService's own RTDB-backed behavior (covered by
 // DeterministicHandlers.spec.ts).
 const cancelServiceMock = jest.fn().mockResolvedValue(undefined)
-const insistServiceMock = jest.fn().mockResolvedValue(undefined)
+// Fix (validator finding L1): insistService now reports whether the requeue
+// committed. Defaulting to `true` here keeps these wiring-only tests from
+// falling through to the real (unmocked) rebookExpiredService whenever INSIST
+// is dispatched with a bound service id.
+const insistServiceMock = jest.fn().mockResolvedValue(true)
 jest.mock('../../chatBot/deterministic/DeterministicHandlers', () => {
   const actual = jest.requireActual('../../chatBot/deterministic/DeterministicHandlers')
   return {
@@ -1633,8 +1637,10 @@ describe('WhatsAppClient.onMessageReceived service-action step (design D9/D13, t
   })
 
   // Design D13 (task 7.6): INSISTING is sent through the same session-less gated-send
-  // path (runServiceActionStep's sendMessage closure), enabled-gated there since
-  // insistService itself always calls the injected sendMessage unconditionally.
+  // path (runServiceActionStep's sendMessage closure). insistService is mocked here, so
+  // this exercises only that closure's own enabled-gating, invoked directly below with
+  // the send function insistService was called with — not insistService's own
+  // conditional-on-requeue send (DeterministicHandlers.spec.ts covers that).
   it('chatBot line, no session: the INSIST send closure gates on enabled, both ways', async () => {
     ;(ServiceRepository.findActiveServiceId as jest.Mock).mockResolvedValue('svc-1')
     const { whatsAppClient, client } = buildClient({ chatBot: true, assistant: false })

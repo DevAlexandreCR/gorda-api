@@ -39,7 +39,11 @@ jest.mock('../TurnSupport', () => ({
 }))
 
 const cancelServiceMock = jest.fn().mockResolvedValue(undefined)
-const insistServiceMock = jest.fn().mockResolvedValue(undefined)
+// Fix (validator finding L1): insistService now reports whether the requeue
+// committed. Defaulting to `true` here keeps these wiring-only tests from
+// falling through to the real (unmocked) rebookExpiredService whenever INSIST
+// is dispatched with a bound service id.
+const insistServiceMock = jest.fn().mockResolvedValue(true)
 const handleInTripMessageMock = jest.fn().mockResolvedValue(undefined)
 jest.mock('../deterministic/DeterministicHandlers', () => {
   const actual = jest.requireActual('../deterministic/DeterministicHandlers')
