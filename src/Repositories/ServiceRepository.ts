@@ -7,8 +7,11 @@ import { DataSnapshot } from 'firebase-admin/lib/database'
 // `services/<id>/comment` joined with " | ". Both bounds are checked against
 // the candidate joined string, so whichever is hit first stops further growth.
 const MAX_SERVICE_NOTES = 3
-const MAX_SERVICE_COMMENT_LENGTH = 240
-const NOTE_SEPARATOR = ' | '
+// Exported for PinTextNote (design D3, task 10.1): the pin-time comment the
+// backend keeps before the agent runs shares this same bound and separator,
+// so there is one source of truth for both.
+export const MAX_SERVICE_COMMENT_LENGTH = 240
+export const NOTE_SEPARATOR = ' | '
 
 class ServiceRepository {
   public async findServiceById(serviceId: string): Promise<ServiceInterface> {

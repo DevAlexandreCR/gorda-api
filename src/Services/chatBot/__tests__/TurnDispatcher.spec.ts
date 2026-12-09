@@ -80,16 +80,28 @@ function setWpClient(id: string, config: WpClientFixture | undefined): void {
   }
 }
 
-function buildSession(status: string, wpClientId = 'wp-1', serviceId: string | null = 'svc-1') {
-  return {
+function buildSession(
+  status: string,
+  wpClientId = 'wp-1',
+  serviceId: string | null = 'svc-1',
+  comment: string | null = null
+) {
+  const session: any = {
     id: 'session-1',
     status,
     wp_client_id: wpClientId,
     chat_id: 'chat-1',
     service_id: serviceId,
+    state: { comment, pending_candidates: [] },
     // Only handleBookingPin's pin-plus-text branch (task 5.3) calls this.
     setPlace: jest.fn().mockResolvedValue(undefined),
-  } as unknown as import('../../../Models/Session').default
+    // Task 10.1: handleBookingPin stores the pin-time note here before the
+    // agent runs — mirrors the real Session.setState's merge-by-spread.
+    setState: jest.fn(async (patch: Record<string, unknown>) => {
+      session.state = { ...session.state, ...patch }
+    }),
+  }
+  return session as unknown as import('../../../Models/Session').default
 }
 
 function textMessage(msg = 'hola'): WpMessage {
@@ -258,12 +270,86 @@ describe('dispatchTurn: chatBot line, BOOKING', () => {
     expect(bookPinMock).not.toHaveBeenCalled()
   })
 
+  // Design D3 (task 10.1, spec "Pin plus reference in one message" /
+  // "Agent stores no comment"): the backend keeps the customer's own words as
+  // session.state.comment before the agent ever runs, so D1's automatic
+  // booking books with the reference even when the model's output carries no
+  // set_comment. Asserted via mock call order, not just "was called", since
+  // the whole point is that the store happens before the agent turn runs.
+  it('pin + "frente a la panadería": stores the comment before runAgentTurn is called', async () => {
+    const place = {
+      id: '',
+      name: 'Cerca de Catay',
+      lat: 4.6,
+      lng: -74.08,
+      location: null,
+      cityId: 'popayan',
+    }
+    resolvePinPlaceMock.mockResolvedValueOnce(place)
+    const session = buildSession('BOOKING')
+    const message = { ...locationMessage(), msg: 'frente a la panadería' }
+
+    await dispatchTurn(session, message)
+
+    expect(session.setState).toHaveBeenCalledWith({ comment: 'frente a la panadería' })
+    const setStateOrder = (session.setState as jest.Mock).mock.invocationCallOrder[0]
+    const runAgentTurnOrder = runAgentTurnMock.mock.invocationCallOrder[0]
+    expect(setStateOrder).toBeLessThan(runAgentTurnOrder)
+  })
+
+  // Spec "Greeting with the pin": the pin-time filter also drops greetings and ride
+  // requests (not just courtesy/stop/non-place words) since the text merged into a
+  // pin turn is usually "hola, un servicio por favor" — but the agent still runs,
+  // a filler-only text is not a silent turn.
+  it('pin + "Hola buenas noches, un servicio por favor": stores nothing, still runs the agent', async () => {
+    const place = {
+      id: '',
+      name: 'Cerca de Catay',
+      lat: 4.6,
+      lng: -74.08,
+      location: null,
+      cityId: 'popayan',
+    }
+    resolvePinPlaceMock.mockResolvedValueOnce(place)
+    const session = buildSession('BOOKING')
+    const message = { ...locationMessage(), msg: 'Hola buenas noches, un servicio por favor' }
+
+    await dispatchTurn(session, message)
+
+    expect(session.setState).not.toHaveBeenCalled()
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(1)
+    expect(runAgentTurnMock).toHaveBeenCalledWith(session, message)
+  })
+
+  // Design D3: a session that already holds a comment from an earlier turn (e.g. a
+  // note stored before this pin arrived) gets the pin-time note appended with the
+  // same " | " separator ServiceRepository.appendComment uses, instead of replaced.
+  it('pin + text with an existing comment: appends the note with " | "', async () => {
+    const place = {
+      id: '',
+      name: 'Cerca de Catay',
+      lat: 4.6,
+      lng: -74.08,
+      location: null,
+      cityId: 'popayan',
+    }
+    resolvePinPlaceMock.mockResolvedValueOnce(place)
+    const session = buildSession('BOOKING', 'wp-1', 'svc-1', 'pago con transferencia')
+    const message = { ...locationMessage(), msg: 'frente a la panadería' }
+
+    await dispatchTurn(session, message)
+
+    expect(session.setState).toHaveBeenCalledWith({
+      comment: 'pago con transferencia | frente a la panadería',
+    })
+  })
+
   // The coverage check is preserved (spec "GPS location fixes the place without
   // search": "a pin outside the covered city ends the session with the
   // non-covered-area message"): resolvePinPlace already sent NON_COVERED_AREA and
   // completed the session when it returns no place, so neither the place nor the
-  // agent ever run.
-  it('pin with text outside coverage: no place resolved, the agent never runs', async () => {
+  // agent ever run, and no comment is stored either.
+  it('pin with text outside coverage: no place resolved, the agent never runs, stores nothing', async () => {
     resolvePinPlaceMock.mockResolvedValueOnce(null)
     const session = buildSession('BOOKING')
     const message = { ...locationMessage(), msg: 'frente a la panadería' }
@@ -272,6 +358,7 @@ describe('dispatchTurn: chatBot line, BOOKING', () => {
 
     expect(resolvePinPlaceMock).toHaveBeenCalledTimes(1)
     expect(session.setPlace).not.toHaveBeenCalled()
+    expect(session.setState).not.toHaveBeenCalled()
     expect(runAgentTurnMock).not.toHaveBeenCalled()
     expect(bookPinMock).not.toHaveBeenCalled()
   })

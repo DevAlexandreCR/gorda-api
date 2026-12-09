@@ -240,6 +240,10 @@ describe('AgentExecutor.executeAgentActions', () => {
     }
     const client: ClientInterface = { id: 'c1', name: 'Ana', phone: '+573', photoUrl: '' }
 
+    // Task 10.1, spec "Agent stores no comment": session.state.comment is already
+    // 'casa verde' (as TurnDispatcher.handleBookingPin now stores it before the agent
+    // runs, design D3); the turn's actions carry no set_comment at all, and bookService
+    // still receives the backend-stored text.
     it('create_service: books through ensureClient once the place is confirmed and no service exists yet, and suppresses the reply', async () => {
       const session = buildSession({
         place,
@@ -267,6 +271,43 @@ describe('AgentExecutor.executeAgentActions', () => {
         suppressReply: true,
         autoBooked: true,
       })
+    })
+
+    // Task 10.1, spec "Agent rewrites the comment": session.state.comment already
+    // holds a backend-stored pin-time note; set_comment in this turn's actions
+    // replaces it (plain object-spread merge, same as any other setState patch), and
+    // bookService receives the model's text, not the earlier one.
+    it('set_comment replaces a comment already stored on the session before booking', async () => {
+      const session = buildSession({
+        place,
+        service_id: null,
+        state: {
+          comment: 'frente a la panadería',
+          pending_candidates: [],
+          pending_pin: null,
+          awaiting: null,
+        },
+      })
+      mockEnsureClient.mockResolvedValue(client)
+      const ctx = buildCtx()
+
+      const result = await executeAgentActions(
+        session as any,
+        [
+          { type: 'set_comment', text: 'casa azul de rejas blancas' },
+          { type: 'create_service' },
+        ] as AgentAction[],
+        ctx
+      )
+
+      expect(session.setState).toHaveBeenCalledWith({ comment: 'casa azul de rejas blancas' })
+      expect(mockBookService).toHaveBeenCalledWith(session, {
+        place,
+        client,
+        comment: 'casa azul de rejas blancas',
+        sendMessage: ctx.sendMessage,
+      })
+      expect(result.autoBooked).toBe(true)
     })
 
     it('create_service: is a no-op by itself — no booking without a confirmed place', async () => {

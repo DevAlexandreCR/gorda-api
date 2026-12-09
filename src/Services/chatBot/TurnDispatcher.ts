@@ -11,6 +11,8 @@ import { bookPin, resolvePinPlace } from './PinBooking'
 import { handleInTripMessage } from './deterministic/DeterministicHandlers'
 import { classifyServiceAction, ServiceAction } from './serviceActions/ServiceActionClassifier'
 import { executeServiceAction } from './serviceActions/ServiceActionExecutor'
+import { pinTextNote } from './PinTextNote'
+import { MAX_SERVICE_COMMENT_LENGTH, NOTE_SEPARATOR } from '../../Repositories/ServiceRepository'
 
 // Design D7: while a service exists, a merged turn made only of courtesy/acknowledgment
 // words (MessageHelper.isCourtesyMessage, extended with "me avisas"/"quedo atento" style
@@ -36,6 +38,14 @@ function isSilentTurn(message: WpMessage): boolean {
  * once the model's actions have run. Either way the coverage check is preserved: a
  * pin outside the covered city ends the session with `NON_COVERED_AREA` and no
  * booking, agent call or place ever gets set.
+ *
+ * Design D3 (task 10.1, added after the 2026-12-09 QA run): the text that arrives
+ * with the pin is kept as `session.state.comment` by this function itself, before
+ * the agent runs — `AgentExecutor.autoBookIfReady` already books with whatever
+ * `session.state.comment` holds, and a later `set_comment` still replaces it. This
+ * is safe to write ahead of the turn gate because the turn queue never runs two
+ * turns of one session at once, and a superseded turn is re-merged and re-seeded by
+ * the winning one.
  */
 async function handleBookingPin(session: Session, message: WpMessage): Promise<void> {
   const location = message.location
@@ -51,6 +61,20 @@ async function handleBookingPin(session: Session, message: WpMessage): Promise<v
   if (!place) return // non-covered: NON_COVERED_AREA already sent, session completed
 
   await session.setPlace(place)
+
+  const note = pinTextNote(message.msg)
+  if (note) {
+    const existingComment = session.state.comment
+    if (!existingComment) {
+      await session.setState({ comment: note })
+    } else {
+      const merged = `${existingComment}${NOTE_SEPARATOR}${note}`
+      if (merged.length <= MAX_SERVICE_COMMENT_LENGTH) {
+        await session.setState({ comment: merged })
+      }
+    }
+  }
+
   await runAgentTurn(session, message)
 }
 
