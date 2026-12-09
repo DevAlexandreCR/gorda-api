@@ -38,7 +38,6 @@ export interface AgentContextSession {
   place: string | null
   comment: string | null
   pending_candidates: AgentContextSessionCandidate[]
-  pending_pin_awaiting_reference: boolean
   is_first_reply: boolean
 }
 
@@ -157,7 +156,6 @@ function buildSessionFacts(session: Session, history: AgentHistoryMessage[]): Ag
       id: candidate.id,
       name: candidate.name,
     })),
-    pending_pin_awaiting_reference: session.state.pending_pin !== null,
     is_first_reply: history.every((message) => message.role !== 'assistant'),
   }
 }

@@ -6,8 +6,6 @@ function baseFacts(overrides: Partial<AgentValidationFacts> = {}): AgentValidati
   return {
     toolPlaceIds: [],
     pendingCandidateIds: [],
-    hasLocationThisTurn: false,
-    hasPendingPin: false,
     clientExists: false,
     clientNameIsPlaceholder: false,
     placeConfirmed: false,
@@ -64,35 +62,6 @@ describe('validateAgentActions', () => {
           action: `set_place("${NONE_OF_THE_ABOVE_ROW_ID}")`,
           reason: expect.stringContaining(NONE_OF_THE_ABOVE_ROW_ID),
         },
-      ])
-    })
-  })
-
-  describe('set_place_from_location', () => {
-    it('accepts when the merged turn carries a GPS location', () => {
-      const action: AgentAction = {
-        type: 'set_place_from_location',
-        reference: 'frente a la panadería',
-      }
-      const result = validateAgentActions([action], baseFacts({ hasLocationThisTurn: true }))
-
-      expect(result).toEqual({ accepted: [action], rejected: [] })
-    })
-
-    it('accepts when there is no location this turn but a pin is pending from a previous turn', () => {
-      const action: AgentAction = { type: 'set_place_from_location', reference: 'casa verde' }
-      const result = validateAgentActions([action], baseFacts({ hasPendingPin: true }))
-
-      expect(result).toEqual({ accepted: [action], rejected: [] })
-    })
-
-    it('rejects when there is neither a location this turn nor a pending pin', () => {
-      const action: AgentAction = { type: 'set_place_from_location', reference: 'casa verde' }
-      const result = validateAgentActions([action], baseFacts())
-
-      expect(result.accepted).toEqual([])
-      expect(result.rejected).toEqual([
-        { action: 'set_place_from_location("casa verde")', reason: expect.any(String) },
       ])
     })
   })

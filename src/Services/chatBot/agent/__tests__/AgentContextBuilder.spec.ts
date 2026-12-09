@@ -153,7 +153,6 @@ describe('buildAgentContext', () => {
       place: null,
       comment: null,
       pending_candidates: [],
-      pending_pin_awaiting_reference: false,
       is_first_reply: true,
     })
     expect(context.service).toBeNull()
@@ -301,12 +300,12 @@ describe('buildAgentContext', () => {
     expect(context.service?.vehicle_color).toBe('Rojo')
   })
 
-  it('carries session.state pending candidates and pending-pin flag verbatim', async () => {
+  it('carries session.state pending candidates verbatim', async () => {
     mockFindClientById.mockReturnValue(undefined)
     const state: SessionState = {
       comment: 'casa verde',
       pending_candidates: [{ id: 'p1', name: 'Estación de Policía' }],
-      pending_pin: { lat: 2.4, lng: -76.6 },
+      pending_pin: null,
       awaiting: null,
     }
     const session = buildMockSession({ state })
@@ -317,7 +316,37 @@ describe('buildAgentContext', () => {
 
     expect(context.session.comment).toBe('casa verde')
     expect(context.session.pending_candidates).toEqual([{ id: 'p1', name: 'Estación de Policía' }])
-    expect(context.session.pending_pin_awaiting_reference).toBe(true)
+  })
+
+  // chatbot-session-state spec, "Session persisted with a pending pin" / design D4
+  // (task 5.1): a state document saved before this change may still carry a
+  // `pending_pin` (e.g. restored on boot, or still written today by the
+  // deterministic assistant-line flow, which keeps using this field until task
+  // 8.1). The agent context contract no longer has any field derived from it —
+  // the context builder must load and build normally, and the legacy value must
+  // not leak into the agent's facts under any key.
+  it('ignores a pending pin left over in session.state: no field in the context carries it', async () => {
+    mockFindClientById.mockReturnValue(undefined)
+    const state: SessionState = {
+      comment: null,
+      pending_candidates: [],
+      pending_pin: { lat: 2.4, lng: -76.6 },
+      awaiting: null,
+    }
+    const session = buildMockSession({ state })
+    const current = textMsg('current', 100, false, 'frente a la tienda')
+    session.messages.set(current.id, current)
+
+    const { context } = await buildAgentContext(session as any, current)
+
+    expect(context.session).toEqual({
+      status: 'BOOKING',
+      place: null,
+      comment: null,
+      pending_candidates: [],
+      is_first_reply: true,
+    })
+    expect(Object.keys(context.session)).not.toContain('pending_pin_awaiting_reference')
   })
 
   it('is_first_reply is true when the bounded history has no prior assistant message', async () => {
@@ -552,7 +581,6 @@ describe('buildAgentInput', () => {
         place: null,
         comment: null,
         pending_candidates: [],
-        pending_pin_awaiting_reference: false,
         is_first_reply: true,
       },
       service: null,
@@ -584,7 +612,6 @@ describe('buildAgentInput', () => {
         place: null,
         comment: null,
         pending_candidates: [],
-        pending_pin_awaiting_reference: false,
         is_first_reply: true,
       },
       service: null,

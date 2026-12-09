@@ -268,10 +268,6 @@ function functionCallsResult(
 
 const setClientName = (name: string): AgentAction => ({ type: 'set_client_name', name })
 const setPlace = (placeId: string): AgentAction => ({ type: 'set_place', placeId })
-const setPlaceFromLocation = (reference: string): AgentAction => ({
-  type: 'set_place_from_location',
-  reference,
-})
 const setComment = (text: string): AgentAction => ({ type: 'set_comment', text })
 const createServiceAction = (): AgentAction => ({ type: 'create_service' })
 const escalateSupport = (): AgentAction => ({ type: 'escalate_support' })
@@ -464,48 +460,51 @@ describe('Golden conversations (chatbot-agent-conversation, task 5.2)', () => {
     expect(session.status).toBe('BOOKING')
   })
 
-  it('3) GPS pin with a reference name: set_place_from_location with no search performed', async () => {
+  it('3) GPS pin: no special agent action runs (pin handling moves to the dispatcher, task 5.3); the turn completes without crashing', async () => {
     const session = buildSession()
 
     mockCreateResponse.mockResolvedValueOnce(
-      finalResult('Perfecto, ahí te recogemos.', [setPlaceFromLocation('frente a la panadería')])
+      finalResult('¿Me confirmas el lugar donde te recogemos?', [])
     )
 
     await turn(session, locationMessage('msg-1', 2.44, -76.6, 'frente a la panadería'))
 
+    // search_place is still withheld on a location turn (toolsForTurn), and — with
+    // `set_place_from_location` removed (design D3/D4) — nothing else resolves the pin
+    // here either: this is simply an ordinary turn with no matching place action.
     expect(mockFindPlacesWithSuggestions).not.toHaveBeenCalled()
-    expect(session.place).toMatchObject({ name: 'frente a la panadería', lat: 2.44, lng: -76.6 })
+    expect(session.place).toBeNull()
     expect(session.sendMessage).toHaveBeenCalledTimes(1)
-    expect(session.sendMessage.mock.calls[0][0].message).toBe('Perfecto, ahí te recogemos.')
+    expect(session.sendMessage.mock.calls[0][0].message).toBe(
+      '¿Me confirmas el lugar donde te recogemos?'
+    )
     expect(session.status).toBe('BOOKING')
   })
 
-  it('4) GPS pin without a name: the agent asks, the pin is stored pending, and the next text completes the place', async () => {
-    const session = buildSession()
+  // chatbot-session-state spec, "Session persisted with a pending pin" (design D4,
+  // task 5.1): a state document saved before this change may still carry a
+  // `pending_pin`. Loading it must not error, and — since the agent no longer has any
+  // action or fact tied to it — a later plain-text turn must treat that text as
+  // ordinary conversation, never as a reference resolving the stale pin.
+  it('a session loaded with a legacy pending pin loads normally and the next turn does not treat the text as a reference for it', async () => {
+    const session = buildSession({
+      state: {
+        comment: null,
+        pending_candidates: [],
+        pending_pin: { lat: 2.5, lng: -76.61 },
+        awaiting: null,
+      },
+    })
 
-    mockCreateResponse.mockResolvedValueOnce(
-      finalResult('¿Cómo se llama el lugar donde estás?', [])
-    )
+    mockCreateResponse.mockResolvedValueOnce(finalResult('¿En qué lugar te recogemos?', []))
 
-    await turn(session, locationMessage('msg-1', 2.5, -76.61, ''))
+    await turn(session, textMessage('msg-1', 'frente a la tienda'))
 
-    expect(mockFindPlacesWithSuggestions).not.toHaveBeenCalled()
     expect(session.place).toBeNull()
+    // The legacy field is simply never read or cleared by the agent turn.
     expect(session.state.pending_pin).toEqual({ lat: 2.5, lng: -76.61 })
     expect(session.sendMessage).toHaveBeenCalledTimes(1)
-    expect(session.sendMessage.mock.calls[0][0].message).toBe(
-      '¿Cómo se llama el lugar donde estás?'
-    )
-
-    mockCreateResponse.mockResolvedValueOnce(
-      finalResult('Listo, ahí te recogemos.', [setPlaceFromLocation('frente a la tienda')])
-    )
-
-    await turn(session, textMessage('msg-2', 'frente a la tienda'))
-
-    expect(session.place).toMatchObject({ name: 'frente a la tienda', lat: 2.5, lng: -76.61 })
-    expect(session.state.pending_pin).toBeNull()
-    expect(session.sendMessage).toHaveBeenCalledTimes(2)
+    expect(session.sendMessage.mock.calls[0][0].message).toBe('¿En qué lugar te recogemos?')
     expect(session.status).toBe('BOOKING')
   })
 

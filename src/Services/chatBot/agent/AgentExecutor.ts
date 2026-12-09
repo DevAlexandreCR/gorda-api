@@ -1,11 +1,8 @@
 import Session from '../../../Models/Session'
 import Container from '../../../Container/Container'
 import MessageHelper from '../../../Helpers/MessageHelper'
-import * as Messages from '../Messages'
-import { MessagesEnum } from '../MessagesEnum'
 import { Store } from '../../store/Store'
 import { WpMessage } from '../../../Types/WpMessage'
-import { WpLocation } from '../../../Types/WpLocation'
 import { PlaceInterface } from '../../../Interfaces/PlaceInterface'
 import { SessionStatePlaceCandidate } from '../../../Types/SessionState'
 import { bookService } from '../ServiceBooking'
@@ -13,19 +10,22 @@ import { cancelService, insistService, SendMessage } from '../deterministic/Dete
 import { AgentAction, AgentActionType } from './AgentPrompt'
 
 // Action vocabulary and deterministic validation / Service creation turn sends the
-// catalog confirmation only / GPS location fixes the place without search / Support
-// escalation (chatbot-agent-conversation spec) — design D3, task 2.7. AgentValidator
-// (task 2.5) has already accepted every action passed in `acceptedActions`: this module
-// only applies them, in order, through the existing repositories/helpers.
+// catalog confirmation only / Support escalation (chatbot-agent-conversation spec) —
+// design D3, task 2.7. AgentValidator (task 2.5) has already accepted every action
+// passed in `acceptedActions`: this module only applies them, in order, through the
+// existing repositories/helpers. GPS pin handling (design D3/D4, task 5.1/5.3) no
+// longer runs through the agent at all: `set_place_from_location` and the pending-pin
+// coverage check used to live here and are gone — a pin reaching the agent turn today
+// (pin-plus-text, before task 5.3 pre-sets the place at the dispatcher) gets no special
+// action here, same as any other turn with no matching action.
 
 export interface AgentExecutorContext {
   // Turn-gated outbound send injected by AgentTurn (task 2.8) — the same function
   // ResponseContract.sendMessage/TurnSupport wraps, reused unchanged here (design D3:
   // "All sends go through the existing sendMessage path").
   sendMessage: SendMessage
-  // The current merged unprocessed message for this turn — source of the GPS
-  // coordinates for set_place_from_location and, via session.chat, the WhatsApp
-  // contact/pushname for set_client_name.
+  // The current merged unprocessed message for this turn — source, via
+  // session.chat, of the WhatsApp contact/pushname for set_client_name.
   currentMessage: WpMessage
   // The pool of place candidates AgentValidator accepted `set_place` ids against this
   // turn (ToolCallLedger.candidates unioned with session.state.pending_candidates from
@@ -36,23 +36,16 @@ export interface AgentExecutorContext {
   placeCandidates: SessionStatePlaceCandidate[]
 }
 
-export type ExecutionHaltReason = 'non_covered_area'
-
 export interface ExecutionResult {
-  // AgentActionType values that actually took effect, in the order applied (stops
-  // early on `halted`). `set_place`/`set_place_from_location` are omitted here when
-  // their apply function degraded defensively without setting a place, so consumers
-  // (AgentTurn's candidate-list gate, the agent_turn log) see what really happened —
-  // not merely what AgentValidator accepted.
+  // AgentActionType values that actually took effect, in the order applied.
+  // `set_place` is omitted here when its apply function degraded defensively without
+  // setting a place, so consumers (AgentTurn's candidate-list gate, the agent_turn log)
+  // see what really happened — not merely what AgentValidator accepted.
   executed: AgentActionType[]
   // Set when a validated `create_service` executed this turn (spec: "Service creation
   // turn sends the catalog confirmation only") — AgentTurn must discard the agent's
   // reply text and let the SERVICE_CREATED catalog message speak for the turn instead.
   suppressReply: boolean
-  // Set when a `set_place_from_location` pin fell outside the covered area: the
-  // executor already sent NON_COVERED_AREA and moved the session to COMPLETED, and
-  // stopped applying any further action in the list.
-  halted?: ExecutionHaltReason
   // Set when `escalate_support` executed — AgentTurn still sends the agent's reply for
   // this turn (spec: "Support escalation and failure fallback": "the backend SHALL
   // send the agent's reply, move the session to SUPPORT").
@@ -106,64 +99,6 @@ async function applySetPlace(
   return true
 }
 
-/**
- * Coverage check duplicated minimally from ResponseContract.findContainingPolygon /
- * getPlaceFromLocation (design D3: "extract or duplicate minimally"): single-city
- * deployment today, hardcoded to 'popayan' (the real polygon check is commented out
- * there too). Kept local instead of imported so this module carries no dependency on
- * ResponseContract, which task 3.4 deletes.
- */
-function resolveCoverageCity() {
-  return Store.getInstance().findCityById('popayan') ?? null
-}
-
-// `applied` reports whether the place was actually set on the session (so
-// executeAgentActions can report `executed` truthfully); `halted` reports whether the
-// turn must stop applying further actions. The two are independent: a non-covered pin
-// halts the turn (already sent NON_COVERED_AREA and completed the session) but never
-// applies a place, so it is `{ applied: false, halted: true }`.
-async function applySetPlaceFromLocation(
-  session: Session,
-  reference: string,
-  ctx: AgentExecutorContext
-): Promise<{ applied: boolean; halted: boolean }> {
-  // GPS location fixes the place without search: the pin is either the current
-  // message's location, or — when the customer's reference-name message arrives on a
-  // later, text-only turn — the pin stored by storePendingPin on the turn the location
-  // itself arrived on. AgentValidator already requires one of the two to be present.
-  const pin = ctx.currentMessage.location
-    ? { lat: ctx.currentMessage.location.lat, lng: ctx.currentMessage.location.lng }
-    : session.state.pending_pin
-
-  if (!pin) {
-    console.error(
-      'AgentExecutor: set_place_from_location with no location this turn and no pending pin',
-      session.id
-    )
-    return { applied: false, halted: false }
-  }
-
-  const city = resolveCoverageCity()
-  if (!city) {
-    await ctx.sendMessage(Messages.getSingleMessage(MessagesEnum.NON_COVERED_AREA))
-    await session.setStatus(Session.STATUS_COMPLETED)
-    return { applied: false, halted: true }
-  }
-
-  const place: PlaceInterface = {
-    id: '',
-    name: reference,
-    lat: pin.lat,
-    lng: pin.lng,
-    location: null,
-    cityId: city.id,
-  }
-
-  await session.setPlace(place)
-  await session.setState({ pending_pin: null })
-  return { applied: true, halted: false }
-}
-
 async function applyCreateService(session: Session, ctx: AgentExecutorContext): Promise<void> {
   const place = session.place
   const client = Store.getInstance().findClientById(session.chat_id)
@@ -187,23 +122,9 @@ async function applyCreateService(session: Session, ctx: AgentExecutorContext): 
 }
 
 /**
- * Stores the current turn's GPS pin as pending (chatbot-agent-conversation spec, "GPS
- * location fixes the place without search", "Pin without a name" scenario): called by
- * AgentTurn (task 2.8) when the merged turn carries a location but the agent's output
- * did not include set_place_from_location (e.g. it asked for a reference name
- * instead). The next text-only turn's set_place_from_location(reference) then resolves
- * against this stored pin.
- */
-export async function storePendingPin(session: Session, location: WpLocation): Promise<void> {
-  await session.setState({ pending_pin: { lat: location.lat, lng: location.lng } })
-}
-
-/**
  * Applies AgentValidator's accepted actions, in order, through the existing
- * repositories and deterministic helpers (design D3, task 2.7). Stops early only when
- * an action halts the turn outright (a non-covered pin, which already sent the
- * customer-facing message and ended the session) — every other action always runs
- * to completion even if a previous one degraded defensively.
+ * repositories and deterministic helpers (design D3, task 2.7). Every action always
+ * runs to completion even if a previous one degraded defensively.
  */
 export async function executeAgentActions(
   session: Session,
@@ -225,17 +146,6 @@ export async function executeAgentActions(
         const applied = await applySetPlace(session, action.placeId, ctx)
         if (applied) {
           executed.push(action.type)
-        }
-        break
-      }
-
-      case 'set_place_from_location': {
-        const { applied, halted } = await applySetPlaceFromLocation(session, action.reference, ctx)
-        if (applied) {
-          executed.push(action.type)
-        }
-        if (halted) {
-          return { executed, suppressReply, halted: 'non_covered_area' }
         }
         break
       }

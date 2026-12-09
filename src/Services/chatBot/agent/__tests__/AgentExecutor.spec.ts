@@ -48,9 +48,8 @@ jest.mock('../../deterministic/DeterministicHandlers', () => ({
   insistService: (...args: unknown[]) => mockInsistService(...args),
 }))
 
-import { executeAgentActions, storePendingPin, AgentExecutorContext } from '../AgentExecutor'
+import { executeAgentActions, AgentExecutorContext } from '../AgentExecutor'
 import { AgentAction } from '../AgentPrompt'
-import { MessagesEnum } from '../../MessagesEnum'
 import { WpMessage } from '../../../../Types/WpMessage'
 import { MessageTypes } from '../../../whatsapp/constants/MessageTypes'
 import { PlaceInterface } from '../../../../Interfaces/PlaceInterface'
@@ -168,105 +167,24 @@ describe('AgentExecutor.executeAgentActions', () => {
     consoleErrorSpy.mockRestore()
   })
 
-  it('set_place_from_location: builds the place from the current message pin and reference', async () => {
+  // Task 5.1 (design D3/D4): `set_place_from_location` and its coverage-check halt
+  // were removed from the executor entirely — GPS pin handling moves out of the agent
+  // turn (task 5.3 pre-sets the place at the dispatcher instead). A location on
+  // `ctx.currentMessage` is no longer special-cased by any action here.
+  it('a location on the current message gets no special treatment: only the matching action runs', async () => {
     const session = buildSession()
     const ctx = buildCtx({
       currentMessage: buildMessage({ location: { name: 'pin', lat: 2.44, lng: -76.6 } }),
     })
-    mockFindCityById.mockReturnValue({ id: 'popayan' })
 
     const result = await executeAgentActions(
       session as any,
-      [{ type: 'set_place_from_location', reference: 'frente a la panadería' }] as AgentAction[],
-      ctx
-    )
-
-    expect(mockFindCityById).toHaveBeenCalledWith('popayan')
-    expect(session.setPlace).toHaveBeenCalledWith({
-      id: '',
-      name: 'frente a la panadería',
-      lat: 2.44,
-      lng: -76.6,
-      location: null,
-      cityId: 'popayan',
-    })
-    expect(session.setState).toHaveBeenCalledWith({ pending_pin: null })
-    expect(result).toEqual({ executed: ['set_place_from_location'], suppressReply: false })
-  })
-
-  it('set_place_from_location: falls back to session.state.pending_pin when the current turn has no location', async () => {
-    const session = buildSession({
-      state: {
-        comment: null,
-        pending_candidates: [],
-        pending_pin: { lat: 1, lng: 2 },
-        awaiting: null,
-      },
-    })
-    const ctx = buildCtx({ currentMessage: buildMessage({ location: null }) })
-    mockFindCityById.mockReturnValue({ id: 'popayan' })
-
-    await executeAgentActions(
-      session as any,
-      [{ type: 'set_place_from_location', reference: 'la esquina' }] as AgentAction[],
-      ctx
-    )
-
-    expect(session.setPlace).toHaveBeenCalledWith(
-      expect.objectContaining({ lat: 1, lng: 2, name: 'la esquina' })
-    )
-  })
-
-  it('set_place_from_location: not reported in executed when there is neither a location this turn nor a pending pin', async () => {
-    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-    const session = buildSession()
-    const ctx = buildCtx({ currentMessage: buildMessage({ location: null }) })
-
-    const result = await executeAgentActions(
-      session as any,
-      [
-        { type: 'set_place_from_location', reference: 'la esquina' },
-        { type: 'set_comment', text: 'still runs' },
-      ] as AgentAction[],
+      [{ type: 'set_comment', text: 'still runs' }] as AgentAction[],
       ctx
     )
 
     expect(session.setPlace).not.toHaveBeenCalled()
-    expect(result.executed).toEqual(['set_comment'])
-    consoleErrorSpy.mockRestore()
-  })
-
-  it('set_place_from_location: outside coverage sends NON_COVERED_AREA, completes the session, and halts the turn', async () => {
-    const session = buildSession()
-    const sendMessage = jest.fn().mockResolvedValue(undefined)
-    const ctx = buildCtx({
-      sendMessage,
-      currentMessage: buildMessage({ location: { name: 'pin', lat: 0, lng: 0 } }),
-    })
-    mockFindCityById.mockReturnValue(undefined)
-
-    const result = await executeAgentActions(
-      session as any,
-      [
-        { type: 'set_place_from_location', reference: 'lejos' },
-        { type: 'set_comment', text: 'should not run' },
-      ] as AgentAction[],
-      ctx
-    )
-
-    expect(sendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ id: MessagesEnum.NON_COVERED_AREA })
-    )
-    expect(session.setStatus).toHaveBeenCalledWith('COMPLETED')
-    expect(session.setPlace).not.toHaveBeenCalled()
-    // No place was applied here — the pin resolved but fell outside coverage — so
-    // `executed` must not claim set_place_from_location, even though `halted` already
-    // stops the loop on its own.
-    expect(result).toEqual({
-      executed: [],
-      suppressReply: false,
-      halted: 'non_covered_area',
-    })
+    expect(result).toEqual({ executed: ['set_comment'], suppressReply: false })
   })
 
   it('set_comment: stores the comment on session.state', async () => {
@@ -397,15 +315,5 @@ describe('AgentExecutor.executeAgentActions', () => {
       'create_service',
     ])
     expect(result.suppressReply).toBe(true)
-  })
-})
-
-describe('storePendingPin', () => {
-  it('persists the pin coordinates on session.state via setState', async () => {
-    const session = buildSession()
-
-    await storePendingPin(session as any, { name: 'pin', lat: 3.1, lng: -76.2 })
-
-    expect(session.setState).toHaveBeenCalledWith({ pending_pin: { lat: 3.1, lng: -76.2 } })
   })
 })

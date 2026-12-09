@@ -12,14 +12,6 @@ export interface AgentValidationFacts {
   toolPlaceIds: string[]
   // Place ids offered by a previous turn and still pending (session.state.pending_candidates).
   pendingCandidateIds: string[]
-  // Whether the merged message for this turn carries a GPS location.
-  hasLocationThisTurn: boolean
-  // Whether a pin from a previous turn is stored awaiting a reference name
-  // (session.state.pending_pin !== null). The spec's "Pin without a name"
-  // scenario resolves the pin on a later, text-only turn, so
-  // set_place_from_location must accept this case too, not only a location
-  // in the current turn (see project_agent_prompt_contract_task22 memory).
-  hasPendingPin: boolean
   // Whether a client already exists for this chat.
   clientExists: boolean
   // Whether the existing client's stored name is the placeholder (design D2,
@@ -53,8 +45,6 @@ function describeAction(action: AgentAction): string {
       return `set_client_name("${action.name}")`
     case 'set_place':
       return `set_place("${action.placeId}")`
-    case 'set_place_from_location':
-      return `set_place_from_location("${action.reference}")`
     case 'set_comment':
       return `set_comment("${action.text}")`
     case 'create_service':
@@ -74,8 +64,7 @@ interface RunningPreconditions {
   // the same action list is accepted (it then holds a real name).
   clientNameIsPlaceholder: boolean
   // Whether the place is confirmed by the time this action would run,
-  // accounting for a set_place/set_place_from_location accepted earlier in
-  // the same action list.
+  // accounting for a set_place accepted earlier in the same action list.
   placeConfirmed: boolean
 }
 
@@ -100,11 +89,6 @@ function rejectionReason(
         return null
       }
       return `placeId "${action.placeId}" was not returned by search_place this turn and is not a pending candidate`
-    }
-
-    case 'set_place_from_location': {
-      if (facts.hasLocationThisTurn || facts.hasPendingPin) return null
-      return 'no GPS location in this turn and no pending pin stored for this session'
     }
 
     case 'set_client_name': {
@@ -179,7 +163,7 @@ export function validateAgentActions(
       running.clientExists = true
       running.clientNameIsPlaceholder = false
     }
-    if (action.type === 'set_place' || action.type === 'set_place_from_location') {
+    if (action.type === 'set_place') {
       running.placeConfirmed = true
     }
   }

@@ -40,10 +40,8 @@ jest.mock('../AgentValidator', () => ({
 }))
 
 const mockExecuteAgentActions = jest.fn()
-const mockStorePendingPin = jest.fn()
 jest.mock('../AgentExecutor', () => ({
   executeAgentActions: (...args: unknown[]) => mockExecuteAgentActions(...args),
-  storePendingPin: (...args: unknown[]) => mockStorePendingPin(...args),
 }))
 
 // Real-executor mocks (used by exactly one test below, via jest.requireActual('../
@@ -124,7 +122,6 @@ function buildContext(overrides: Partial<AgentContext> = {}): AgentContext {
       place: null,
       comment: null,
       pending_candidates: [],
-      pending_pin_awaiting_reference: false,
       is_first_reply: false,
     },
     service: null,
@@ -623,37 +620,6 @@ describe('runAgentTurn: candidate list attachment (chatbot-agent-conversation fo
       rejected: [],
     })
     mockExecuteAgentActions.mockResolvedValueOnce({ executed: ['set_place'], suppressReply: false })
-
-    await runAgentTurn(session as any, message, { client: client as any, model: 'gpt-test' })
-
-    expect(mockSendGatedMessage).toHaveBeenCalledTimes(1)
-    expect(mockSendGatedMessage.mock.calls[0][1].interactive).toBeNull()
-  })
-
-  it('does not attach a list when set_place_from_location actually executed, even if search_place also ran this turn', async () => {
-    const session = buildSession()
-    const message = buildMessage()
-    const client = buildClient()
-    client.createResponse
-      .mockResolvedValueOnce(functionCallsResult('c1', 'search_place'))
-      .mockResolvedValueOnce(
-        finalResult({
-          reply: 'Listo, ubicado',
-          actions: [{ type: 'set_place_from_location', reference: 'frente al parque' }],
-        })
-      )
-    mockExecuteSearchPlace.mockResolvedValueOnce({
-      candidates: [{ id: 'p1', name: 'Studio F Campanario', score: 1 }],
-      hasStrongCandidate: false,
-    })
-    mockValidateAgentActions.mockReturnValueOnce({
-      accepted: [{ type: 'set_place_from_location', reference: 'frente al parque' }],
-      rejected: [],
-    })
-    mockExecuteAgentActions.mockResolvedValueOnce({
-      executed: ['set_place_from_location'],
-      suppressReply: false,
-    })
 
     await runAgentTurn(session as any, message, { client: client as any, model: 'gpt-test' })
 

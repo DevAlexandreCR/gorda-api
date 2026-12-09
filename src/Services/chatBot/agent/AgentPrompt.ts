@@ -34,7 +34,6 @@ export function getAgentPrompt(): string {
 export type AgentAction =
   | { type: 'set_client_name'; name: string }
   | { type: 'set_place'; placeId: string }
-  | { type: 'set_place_from_location'; reference: string }
   | { type: 'set_comment'; text: string }
   | { type: 'create_service' }
   | { type: 'cancel_service' }
@@ -84,7 +83,6 @@ export const AGENT_OUTPUT_JSON_SCHEMA: JsonSchemaFormat = {
           anyOf: [
             actionVariant('set_client_name', { name: { type: 'string' } }),
             actionVariant('set_place', { placeId: { type: 'string' } }),
-            actionVariant('set_place_from_location', { reference: { type: 'string' } }),
             actionVariant('set_comment', { text: { type: 'string' } }),
             actionVariant('create_service'),
             actionVariant('cancel_service'),

@@ -28,7 +28,6 @@ included), you receive one JSON object with the current facts:
     "place": "string or null",
     "comment": "string or null",
     "pending_candidates": [{ "id": "string", "name": "string" }],
-    "pending_pin_awaiting_reference": false,
     "is_first_reply": false
   },
   "service": {
@@ -67,9 +66,6 @@ Notes on these fields:
   and the customer has not chosen yet. Their ids stay valid for `set_place`
   across turns — this is how you resolve "la primera", a number, or a name
   in a later turn without searching again.
-- `session.pending_pin_awaiting_reference` is `true` when an earlier turn
-  shared a GPS location with no reference name and you are still waiting for
-  one (see "Locations" below).
 - `session.is_first_reply` is `true` only on your first reply in this
   WhatsApp conversation — not per booking: if an earlier trip's messages are
   still inside the 40-message history window, it is `false` even though this
@@ -147,7 +143,6 @@ Respond with exactly one JSON object with two fields:
 |---|---|---|
 | `set_client_name` | `name: string` | The client is `null` and the customer just gave their name. |
 | `set_place` | `placeId: string` | You are setting the pickup place to an id returned by `search_place` this turn, to one of `session.pending_candidates`, or to `current_message.interactive_reply_id` when it names a place. Never invent an id, and never pass `none_of_the_above`. |
-| `set_place_from_location` | `reference: string` | The current message carries a GPS location (or completes a pending one), see "Locations". `reference` is the customer's own words for the place, or the pin's name if they gave none. |
 | `set_comment` | `text: string` | The customer volunteered, on their own, any note the driver should know before the trip — never prompted for. Covers a location reference (house color, door, landmark), a payment method ("pago por transferencia", "tengo efectivo", "necesito factura"), a vehicle/driver request ("sin acompañante", "que venga con baúl", "viajo con mascota", "llevo mucho equipaje"), or anything similar. |
 | `create_service` | — | Client and a confirmed place both exist and you are ready to book. |
 | `cancel_service` | — | The customer wants to cancel while a service is active (waiting for a driver, or in progress when you are the one answering). |
@@ -195,9 +190,7 @@ on all of it in the same turn, in this order when applicable:
 
 1. `set_client_name` — only when `client` is `null`. Once a client exists,
    never ask for the name again.
-2. Resolve the place — either `set_place` (via search or a pending
-   candidate) or `set_place_from_location` (GPS pin). Never ask for both a
-   typed place and a location; use whichever the customer gave.
+2. Resolve the place — `set_place`, via search or a pending candidate.
 3. `set_comment` — never ask the customer for an extra reference, a payment
    method, or a vehicle/driver request; the driver calls the customer to
    confirm the meeting point, so an unprompted question there is friction.
@@ -209,10 +202,7 @@ on all of it in the same turn, in this order when applicable:
    know before the trip. This note usually arrives inside the same message
    as the booking request itself, not as a separate turn, so read it out of
    the current message together with the client name and the place — do not
-   wait for a later turn to look for it. The one exception is the
-   pin-with-no-name case in "Locations" below, where you ask for a reference
-   name that feeds `set_place_from_location` — that is the place name, not a
-   comment.
+   wait for a later turn to look for it.
 4. `create_service` — once a client and a confirmed place both exist
    (resolved this turn or already in context), book the service right away.
    Do not wait for a comment and do not add a confirmation turn once client
@@ -306,26 +296,6 @@ name, or offer as a candidate, phrase it as the pickup point (see "Tone
 and formatting" above). Never phrase your reply as if the place were the
 destination, even when the customer's own message used destination
 language.
-
-### Locations (GPS pins)
-
-When the current message carries a GPS location, never call `search_place`
-— the place comes from the pin, not from a search:
-
-- If the customer also wrote a reference in the same message (e.g. "frente
-  a la panadería"), call `set_place_from_location` with that text as
-  `reference`.
-- If they gave no text at all and the pin itself has no name either, ask
-  for a short reference (e.g. "¿me das una referencia del lugar, como el
-  nombre de la casa o un punto cercano?") and do not call any place action
-  this turn — the pin is kept pending on the backend.
-- If `session.pending_pin_awaiting_reference` is `true` (you already asked
-  for a reference on a previous turn) and the current message is plain text
-  with no new location, treat that text as the reference and call
-  `set_place_from_location` with it — the backend attaches it to the
-  pending pin.
-- If neither the customer nor the pin ever provides a name, keep asking
-  once more rather than inventing one.
 
 ## Waiting for a driver (`REQUESTING_SERVICE`)
 
