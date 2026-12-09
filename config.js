@@ -40,6 +40,9 @@ module.exports = {
   OPENAI_MODEL: process.env.OPENAI_MODEL || 'gpt-5.6-luna',
   OPENAI_REASONING_EFFORT: process.env.OPENAI_REASONING_EFFORT || 'none',
   AGENT_MAX_TOOL_CALLS: Number.parseInt(process.env.AGENT_MAX_TOOL_CALLS || '3', 10) || 3,
+  // Pin-naming margins for PinPlaceResolver (meters from the nearest catalog place).
+  PIN_NEAR_METERS: Number.parseInt(process.env.PIN_NEAR_METERS || '200', 10) || 200,
+  PIN_FAR_METERS: Number.parseInt(process.env.PIN_FAR_METERS || '2000', 10) || 2000,
   DATABASE_URL: process.env.DATABASE_URL || 'postgres://user:password@localhost:5432/gorda',
   SERVER_API_KEY: process.env.SERVER_API_KEY,
   SERVER_API_PREVIOUS_KEY: process.env.SERVER_API_PREVIOUS_KEY,
