@@ -217,15 +217,53 @@ function editSimilarity(a: string, b: string): number {
  * of five or more letters, no digits — a typo, not a different word) scores
  * its edit-distance similarity when it clears the threshold; anything else
  * scores 0 (no match).
+ *
+ * `match()` used to call this once per query-token × place-token pair for
+ * every place in the catalog (up to ~63ms/call on 1,640 places), recomputing
+ * the same edit distance every time a token recurs across places. Instead,
+ * for each distinct query token, `computeNearSpellingMatches` scores it once
+ * against the catalog's whole distinct vocabulary (prefiltered by length),
+ * and `buildSimilarityLookup` turns that into an O(1) lookup reused by every
+ * place for the rest of this `match()` call — same result, far fewer edit
+ * distance computations.
  */
-function wordSimilarity(a: string, b: string): number {
-  if (a === b) return 1
-  const bothLongEnough =
-    a.length >= NEAR_SPELLING_MIN_LENGTH && b.length >= NEAR_SPELLING_MIN_LENGTH
-  const noDigits = !/\d/.test(a) && !/\d/.test(b)
-  if (!bothLongEnough || !noDigits) return 0
-  const similarity = editSimilarity(a, b)
-  return similarity >= NEAR_SPELLING_THRESHOLD ? similarity : 0
+function computeNearSpellingMatches(queryToken: string, vocabulary: string[]): Map<string, number> {
+  const matches = new Map<string, number>()
+  const queryLongEnough = queryToken.length >= NEAR_SPELLING_MIN_LENGTH
+  const queryHasDigit = /\d/.test(queryToken)
+  for (const vocabToken of vocabulary) {
+    if (vocabToken === queryToken) {
+      matches.set(vocabToken, 1)
+      continue
+    }
+    if (!queryLongEnough || vocabToken.length < NEAR_SPELLING_MIN_LENGTH) continue
+    if (queryHasDigit || /\d/.test(vocabToken)) continue
+    const maxLength = Math.max(queryToken.length, vocabToken.length)
+    const lengthDifference = Math.abs(queryToken.length - vocabToken.length)
+    // Edit distance is at least the length difference, so similarity can
+    // never clear the threshold once this cheap upper bound already misses
+    // it — skip the full edit-distance computation.
+    if (lengthDifference / maxLength > 1 - NEAR_SPELLING_THRESHOLD) continue
+    const similarity = editSimilarity(queryToken, vocabToken)
+    if (similarity >= NEAR_SPELLING_THRESHOLD) matches.set(vocabToken, similarity)
+  }
+  return matches
+}
+
+type SimilarityLookup = (placeToken: string, queryToken: string) => number
+
+/**
+ * Builds a `wordSimilarity(placeToken, queryToken)` lookup for this
+ * `match()` call: computed once per distinct query token against the
+ * index's vocabulary, then reused as an O(1) lookup everywhere a
+ * place/query token pair needs scoring.
+ */
+function buildSimilarityLookup(index: PlaceMatcherIndex, queryTokens: string[]): SimilarityLookup {
+  const byQueryToken = new Map<string, Map<string, number>>()
+  for (const queryToken of new Set(queryTokens)) {
+    byQueryToken.set(queryToken, computeNearSpellingMatches(queryToken, index.vocabulary))
+  }
+  return (placeToken, queryToken) => byQueryToken.get(queryToken)?.get(placeToken) ?? 0
 }
 
 interface IndexedPlace {
@@ -239,6 +277,9 @@ interface IndexedPlace {
 export interface PlaceMatcherIndex {
   places: IndexedPlace[]
   weights: Map<string, number>
+  // Distinct tokens across the whole catalog, used to precompute near
+  // spelling matches once per query token (see `buildSimilarityLookup`).
+  vocabulary: string[]
 }
 
 /**
@@ -270,7 +311,7 @@ export function buildIndex(catalog: PlaceMatcherCatalogEntry[]): PlaceMatcherInd
     weights.set(token, Math.log(1 + catalogSize / frequency))
   }
 
-  return { places, weights }
+  return { places, weights, vocabulary: [...documentFrequency.keys()] }
 }
 
 function weightOf(index: PlaceMatcherIndex, token: string): number {
@@ -287,12 +328,16 @@ interface SpanMatch {
  * Is the place's token sequence a contiguous run inside the query's token
  * sequence (the phrase rule: the customer said the whole name)?
  */
-function findContainedSpan(placeTokens: string[], queryTokens: string[]): SpanMatch | null {
+function findContainedSpan(
+  placeTokens: string[],
+  queryTokens: string[],
+  similarityOf: SimilarityLookup
+): SpanMatch | null {
   for (let start = 0; start + placeTokens.length <= queryTokens.length; start++) {
     let minSimilarity = 1
     let matched = true
     for (let offset = 0; offset < placeTokens.length; offset++) {
-      const similarity = wordSimilarity(placeTokens[offset], queryTokens[start + offset])
+      const similarity = similarityOf(placeTokens[offset], queryTokens[start + offset])
       if (similarity === 0) {
         matched = false
         break
@@ -318,11 +363,12 @@ function scorePlace(
   indexed: IndexedPlace,
   queryTokens: string[],
   joinedQuery: string,
-  normalizedQuery: string
+  normalizedQuery: string,
+  similarityOf: SimilarityLookup
 ): ScoredPlace | null {
   if (indexed.tokens.length === 0) return null
 
-  let span = findContainedSpan(indexed.tokens, queryTokens)
+  let span = findContainedSpan(indexed.tokens, queryTokens, similarityOf)
   // "A text whose words joined together equal a name joined together also
   // counts" (design D5) — e.g. "bellohorizonte" for "Bello Horizonte".
   if (!span && indexed.joinedTokens.length >= 6 && indexed.joinedTokens === joinedQuery) {
@@ -335,7 +381,7 @@ function scorePlace(
   for (const placeToken of indexed.uniqueTokens) {
     let best = 0
     for (const queryToken of queryTokens) {
-      const similarity = wordSimilarity(placeToken, queryToken)
+      const similarity = similarityOf(placeToken, queryToken)
       if (similarity > best) best = similarity
     }
     if (best > 0) {
@@ -371,7 +417,8 @@ interface StrongMatch {
  */
 function findStrongCandidate(
   scored: ScoredPlace[],
-  queryDistinctWords: string[]
+  queryDistinctWords: string[],
+  similarityOf: SimilarityLookup
 ): StrongMatch | null {
   // R1: the whole place name appears as a phrase in the query. A name made
   // only of type words still qualifies when it equals the whole text, or
@@ -408,7 +455,7 @@ function findStrongCandidate(
       (s) =>
         !s.hasUnmatchedNonTypeToken &&
         queryDistinctWords.every((word) =>
-          s.indexed.uniqueTokens.some((placeToken) => wordSimilarity(placeToken, word) > 0)
+          s.indexed.uniqueTokens.some((placeToken) => similarityOf(placeToken, word) > 0)
         )
     )
     const distinctNames = new Set(qualifying.map((s) => s.indexed.normalizedName))
@@ -425,7 +472,11 @@ function findStrongCandidate(
  * after the span ("La Esmeralda casa verde") is a real reference to a
  * specific spot and is kept, type words included ("Catay edificio natura").
  */
-function extractReference(scoredPlace: ScoredPlace, queryTokens: string[]): string {
+function extractReference(
+  scoredPlace: ScoredPlace,
+  queryTokens: string[],
+  similarityOf: SimilarityLookup
+): string {
   const span = scoredPlace.span
   if (span) {
     const kept: string[] = []
@@ -443,7 +494,7 @@ function extractReference(scoredPlace: ScoredPlace, queryTokens: string[]): stri
   // tokens don't cover.
   const leftover = queryTokens.filter(
     (token) =>
-      !scoredPlace.indexed.uniqueTokens.some((placeToken) => wordSimilarity(placeToken, token) > 0)
+      !scoredPlace.indexed.uniqueTokens.some((placeToken) => similarityOf(placeToken, token) > 0)
   )
   return leftover.some((token) => !TYPE_WORDS.has(token)) ? leftover.join(' ') : ''
 }
@@ -495,19 +546,27 @@ export function match(index: PlaceMatcherIndex, text: string): PlaceMatchResult 
   const normalizedQuery = normalize(text)
   const joinedQuery = queryTokens.join('')
   const queryDistinctWords = [...new Set(queryTokens.filter((token) => !TYPE_WORDS.has(token)))]
+  const similarityOf = buildSimilarityLookup(index, queryTokens)
 
   const scored: ScoredPlace[] = []
   for (const indexed of index.places) {
-    const scoredPlace = scorePlace(index, indexed, queryTokens, joinedQuery, normalizedQuery)
+    const scoredPlace = scorePlace(
+      index,
+      indexed,
+      queryTokens,
+      joinedQuery,
+      normalizedQuery,
+      similarityOf
+    )
     if (scoredPlace) scored.push(scoredPlace)
   }
 
-  const strong = findStrongCandidate(scored, queryDistinctWords)
+  const strong = findStrongCandidate(scored, queryDistinctWords, similarityOf)
   if (strong) {
     return {
       candidates: [{ ...strong.scored.indexed.entry, score: 1 }],
       hasStrongCandidate: true,
-      reference: extractReference(strong.scored, queryTokens),
+      reference: extractReference(strong.scored, queryTokens, similarityOf),
       notAPlace: false,
       rule: strong.rule,
     }
