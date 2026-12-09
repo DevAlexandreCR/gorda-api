@@ -8,6 +8,7 @@ import DateHelper from '../../../Helpers/DateHelper'
 import { Locale } from '../../../Helpers/Locale'
 import { Store } from '../../store/Store'
 import { resolveDriverCurrentVehicle } from '../../drivers/DriverVehicleResolver'
+import { isPlaceholderClientName } from '../ClientResolution'
 import { MessageTypes } from '../../whatsapp/constants/MessageTypes'
 import { WpMessage } from '../../../Types/WpMessage'
 import { ServiceInterface } from '../../../Interfaces/ServiceInterface'
@@ -220,7 +221,7 @@ async function buildClientFacts(chatId: string): Promise<AgentContextClient | nu
   }
 
   return {
-    name: client.name ?? null,
+    name: isPlaceholderClientName(client.name) ? null : client.name,
     completed_services: completedServices,
     recent_places: recentPlaces,
   }

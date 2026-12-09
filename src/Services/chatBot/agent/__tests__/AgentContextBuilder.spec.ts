@@ -196,6 +196,21 @@ describe('buildAgentContext', () => {
     expect(mockResolveDriverCurrentVehicle).not.toHaveBeenCalled()
   })
 
+  // chatbot-agent-conversation spec, "Agent context contract" / "Placeholder name"
+  it('placeholder name: client carries a null name but its real completed-services count', async () => {
+    mockFindClientById.mockReturnValue({ ...mockClient, name: 'Usuario' })
+    mockHistoryCount.mockResolvedValue(3)
+    mockHistoryListPage.mockResolvedValue([])
+
+    const session = buildMockSession()
+    const current = textMsg('current', 100, false, 'hola')
+    session.messages.set(current.id, current)
+
+    const { context } = await buildAgentContext(session as any, current)
+
+    expect(context.client).toEqual({ name: null, completed_services: 3, recent_places: [] })
+  })
+
   it('in-trip: SERVICE_IN_PROGRESS with plate, color and arrived flag known', async () => {
     mockFindClientById.mockReturnValue(mockClient)
     mockHistoryCount.mockResolvedValue(5)
