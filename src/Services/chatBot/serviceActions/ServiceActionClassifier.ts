@@ -53,7 +53,33 @@ function findCancelVerbIndex(tokens: string[]): number {
   return tokens.findIndex((token) => /^cancel[a-z]*$/.test(token))
 }
 
-function isAmbiguousCancelText(rawText: string, normalized: string, tokens: string[]): boolean {
+// Enclitic pronoun suffixes that can attach to an imperative or infinitive
+// cancel form (cancelalo, cancelarme, cancelamelo, ...). The two-clitic forms
+// are indirect+direct combinations (melo = me + lo, selo = se + lo, ...).
+const ENCLITIC_SUFFIX =
+  '(?:me|te|se|lo|la|los|las|le|les|nos|melo|mela|melos|melas|telo|tela|telos|telas|selo|sela|selos|selas|noslo|nosla)'
+
+// Allow-list (not a deny-list) of "clear" cancel conjugations, after accent
+// folding: imperative (cancela/cancele/cancelen), first-person present
+// indicative (cancelo — this also absorbs the folded "canceló"; "cancelo" is
+// the dominant production phrasing and is kept CLEAR by design), and
+// infinitive (cancelar), each optionally followed by an enclitic pronoun
+// suffix. Past tense (cancelaron, cancelaste), participle/passive
+// (cancelado/a/os/as), gerund (cancelando) and the noun (cancelacion) are
+// deliberately NOT in this list — they fall through to CONFIRM_CANCEL as
+// ambiguous reports rather than direct requests.
+const CLEAR_CANCEL_FORM = new RegExp(`^cancel(?:o|(?:a|e|en|ar)${ENCLITIC_SUFFIX}?)$`)
+
+function isClearCancelForm(token: string): boolean {
+  return CLEAR_CANCEL_FORM.test(token)
+}
+
+function isAmbiguousCancelText(
+  rawText: string,
+  normalized: string,
+  tokens: string[],
+  verbIndex: number
+): boolean {
   if (/[?¿]/.test(rawText)) {
     return true
   }
@@ -61,7 +87,6 @@ function isAmbiguousCancelText(rawText: string, normalized: string, tokens: stri
     return true
   }
 
-  const verbIndex = findCancelVerbIndex(tokens)
   const windowStart = Math.max(0, verbIndex - 3)
   return tokens.slice(windowStart, verbIndex).some((word) => NEGATION_WORDS.has(word))
 }
@@ -84,11 +109,16 @@ export function classifyServiceAction(message: WpMessage): ServiceAction | null 
   }
 
   const tokens = normalized.split(/\s+/).filter(Boolean)
-  if (findCancelVerbIndex(tokens) === -1) {
+  const verbIndex = findCancelVerbIndex(tokens)
+  if (verbIndex === -1) {
     return null
   }
 
-  return isAmbiguousCancelText(message.msg, normalized, tokens)
+  if (!isClearCancelForm(tokens[verbIndex])) {
+    return ServiceAction.CONFIRM_CANCEL
+  }
+
+  return isAmbiguousCancelText(message.msg, normalized, tokens, verbIndex)
     ? ServiceAction.CONFIRM_CANCEL
     : ServiceAction.CANCEL
 }

@@ -41,6 +41,15 @@ describe('classifyServiceAction', () => {
     ['¿Se puede cancelar todavía?', ServiceAction.CONFIRM_CANCEL],
     ['no cancele por favor', ServiceAction.CONFIRM_CANCEL],
     ['ya no lo necesito', null],
+    // Non-clear conjugations (past, passive/participle, gerund, noun) are
+    // ambiguous reports, never a direct cancel request.
+    ['me cancelaron el carro', ServiceAction.CONFIRM_CANCEL],
+    ['ya está cancelado', ServiceAction.CONFIRM_CANCEL],
+    ['la cancelación', ServiceAction.CONFIRM_CANCEL],
+    ['cancelando', ServiceAction.CONFIRM_CANCEL],
+    ['cancelen el servicio', ServiceAction.CANCEL],
+    ['cancelar', ServiceAction.CANCEL],
+    ['cancelalo', ServiceAction.CANCEL],
   ]
 
   it.each(cases)('classifies %p as %p', (msg, expected) => {
