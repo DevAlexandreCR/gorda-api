@@ -1,3 +1,5 @@
+import * as fs from 'fs'
+import * as path from 'path'
 import { buildIndex, match, PlaceMatcherCatalogEntry } from '../PlaceMatcher'
 
 // Small in-test catalog (design D5 / chatbot-place-resolution spec). Only
@@ -227,6 +229,113 @@ describe('PlaceMatcher', () => {
 
       expect(result.hasStrongCandidate).toBe(true)
       expect(idsOf(result)).toEqual(['p-vereda'])
+    })
+  })
+
+  // Amendments after the 2026-12-09 QA run (task 10.2, design D5): "edificio
+  // natura" used to list "Edifico Dpietro" (a catalog typo of the type word
+  // "edificio") and "Museo De Historia Natural" (a near spelling of one word
+  // among three distinctive ones). Each scenario below uses its own small
+  // catalog, scoped to what the spec scenario needs.
+  describe('A type word in the text gives no distinctive evidence', () => {
+    it('does not return a catalog name that only misspells a type word', () => {
+      const catalog: PlaceMatcherCatalogEntry[] = [
+        { id: 'p-edifico', name: 'Edifico Dpietro' },
+        { id: 'p-catay', name: 'Catay' },
+      ]
+      const index = buildIndex(catalog)
+
+      const result = match(index, 'edificio natura')
+
+      expect(result.hasStrongCandidate).toBe(false)
+      expect(result.candidates).toEqual([])
+    })
+
+    it('still finds the misspelled catalog name by its own name', () => {
+      const catalog: PlaceMatcherCatalogEntry[] = [{ id: 'p-edifico', name: 'Edifico Dpietro' }]
+      const index = buildIndex(catalog)
+
+      const result = match(index, 'edificio dpietro')
+
+      expect(result.hasStrongCandidate).toBe(true)
+      expect(idsOf(result)).toEqual(['p-edifico'])
+    })
+  })
+
+  describe('A near spelling alone lists a place only when it covers the whole name', () => {
+    it('does not list a place whose only match is a near spelling of one word among several', () => {
+      const catalog: PlaceMatcherCatalogEntry[] = [
+        { id: 'p-museo', name: 'Museo De Historia Natural' },
+      ]
+      const index = buildIndex(catalog)
+
+      expect(match(index, 'edificio natura').candidates).toEqual([])
+      expect(match(index, 'natura').candidates).toEqual([])
+    })
+
+    it('still lists both places sharing a misspelled word', () => {
+      const catalog: PlaceMatcherCatalogEntry[] = [
+        { id: 'p-campanario-cc', name: 'Campanario Centro Comercial' },
+        { id: 'p-torres-campanario', name: 'Torres De Campanario' },
+      ]
+      const index = buildIndex(catalog)
+
+      const result = match(index, 'campanaro')
+
+      expect(result.hasStrongCandidate).toBe(false)
+      expect(idsOf(result).sort()).toEqual(['p-campanario-cc', 'p-torres-campanario'])
+    })
+
+    it('still lists a longer name sharing the exact word', () => {
+      const catalog: PlaceMatcherCatalogEntry[] = [
+        { id: 'p-terminal-transportes', name: 'Terminal De Transportes' },
+        { id: 'p-parqueadero-terminal', name: 'Parqueadero Terminal' },
+      ]
+      const index = buildIndex(catalog)
+
+      const result = match(index, 'terminal')
+
+      expect(result.hasStrongCandidate).toBe(false)
+      expect(idsOf(result).sort()).toEqual(['p-parqueadero-terminal', 'p-terminal-transportes'])
+    })
+  })
+
+  describe('Against the real catalog fixture', () => {
+    interface CatalogFixtureEntry {
+      id: string
+      name: string
+    }
+
+    function loadRealCatalog(): PlaceMatcherCatalogEntry[] {
+      const filePath = path.join(__dirname, 'fixtures', 'places-catalog.json')
+      const entries: CatalogFixtureEntry[] = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+      return entries
+    }
+
+    const REAL_INDEX = buildIndex(loadRealCatalog())
+
+    it('returns zero candidates and no strong candidate for "edificio natura"', () => {
+      const result = match(REAL_INDEX, 'edificio natura')
+
+      expect(result.hasStrongCandidate).toBe(false)
+      expect(result.candidates).toEqual([])
+    })
+
+    it('still resolves "Catay edificio natura" to the strong candidate Catay', () => {
+      const result = match(REAL_INDEX, 'Catay edificio natura')
+
+      expect(result.hasStrongCandidate).toBe(true)
+      expect(result.candidates[0].name).toBe('Catay')
+      expect(result.reference).toBe('edificio natura')
+    })
+
+    it('still lists every place containing "terminal" for a bare "terminal" query', () => {
+      const result = match(REAL_INDEX, 'terminal')
+
+      expect(result.candidates.length).toBeGreaterThan(0)
+      for (const candidate of result.candidates) {
+        expect(candidate.name.toLowerCase()).toContain('terminal')
+      }
     })
   })
 })

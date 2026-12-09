@@ -36,7 +36,7 @@ export interface PlaceMatchResult {
 
 // Spanish articles/prepositions: dropped entirely, never carry meaning on
 // their own and never appear in a reference.
-const STOP_WORDS = new Set([
+export const STOP_WORDS = new Set([
   'el',
   'la',
   'los',
@@ -140,7 +140,7 @@ const TYPE_WORDS = new Set([
 // Non-place guard (design D5): ride-request words, greetings and
 // placeholders. A text made only of these words (and stop words) never
 // reaches the catalog — it is reported as `notAPlace` instead.
-const NON_PLACE_WORDS = new Set([
+export const NON_PLACE_WORDS = new Set([
   'servicio',
   'movil',
   'taxi',
@@ -173,6 +173,18 @@ const NEAR_SPELLING_MIN_LENGTH = 5
 const NEAR_SPELLING_THRESHOLD = 0.75
 const DISJOINT_RIVAL_RATIO = 0.6
 const MAX_CANDIDATES = 5
+
+/**
+ * Collapses stray/repeated whitespace and trims the ends, without touching
+ * case or accents (a display helper, not `normalize` below). Shared by every
+ * place name shown to a customer or written to a service (task 10.3, design
+ * D5 "Display names" amendment): the cached catalog load, `PlaceRepository`,
+ * `ServiceBooking.createService` and `PinPlaceResolver`. 147+ catalog names
+ * are stored with stray spaces; the catalog rows themselves are not rewritten.
+ */
+export function cleanDisplayName(name: string): string {
+  return name.replace(/\s+/g, ' ').trim()
+}
 
 function normalize(text: string): string {
   return text
@@ -356,12 +368,18 @@ interface ScoredPlace {
   matchedWeight: number
   matchedDistinctWeight: number
   hasUnmatchedNonTypeToken: boolean
+  // Amendment (task 10.2, after the 2026-12-09 QA run): at least one
+  // distinctive place token matched a distinctive query token exactly (not
+  // just by near spelling). Used by `rankCandidates` to decide whether a
+  // near-spelling-only match is enough evidence to list a place.
+  hasExactDistinctMatch: boolean
 }
 
 function scorePlace(
   index: PlaceMatcherIndex,
   indexed: IndexedPlace,
   queryTokens: string[],
+  queryDistinctTokens: string[],
   joinedQuery: string,
   normalizedQuery: string,
   similarityOf: SimilarityLookup
@@ -378,16 +396,30 @@ function scorePlace(
   let matchedWeight = 0
   let matchedDistinctWeight = 0
   let hasUnmatchedNonTypeToken = false
+  let hasExactDistinctMatch = false
   for (const placeToken of indexed.uniqueTokens) {
     let best = 0
     for (const queryToken of queryTokens) {
       const similarity = similarityOf(placeToken, queryToken)
       if (similarity > best) best = similarity
     }
+
+    // Amendment (task 10.2): distinctive weight grows only when the best
+    // match for this place token also comes from a distinctive query token
+    // — a catalog typo of a type word ("Edifico" for "edificio") still
+    // counts as matched (via `best` above) but adds no distinctive evidence.
+    let bestDistinct = 0
+    for (const queryToken of queryDistinctTokens) {
+      const similarity = similarityOf(placeToken, queryToken)
+      if (similarity > bestDistinct) bestDistinct = similarity
+    }
+
     if (best > 0) {
-      const weight = weightOf(index, placeToken) * best
-      matchedWeight += weight
-      if (!TYPE_WORDS.has(placeToken)) matchedDistinctWeight += weight
+      matchedWeight += weightOf(index, placeToken) * best
+      if (!TYPE_WORDS.has(placeToken) && bestDistinct > 0) {
+        matchedDistinctWeight += weightOf(index, placeToken) * bestDistinct
+        if (bestDistinct === 1) hasExactDistinctMatch = true
+      }
     } else if (!TYPE_WORDS.has(placeToken)) {
       hasUnmatchedNonTypeToken = true
     }
@@ -402,6 +434,7 @@ function scorePlace(
     matchedWeight,
     matchedDistinctWeight,
     hasUnmatchedNonTypeToken,
+    hasExactDistinctMatch,
   }
 }
 
@@ -507,7 +540,13 @@ function extractReference(
  * number to expose, not a placeholder.
  */
 function rankCandidates(scored: ScoredPlace[]): PlaceMatcherCandidate[] {
-  const eligible = scored.filter((s) => s.matchedDistinctWeight > 0)
+  // Amendment (task 10.2): a near-spelling-only distinctive match lists a
+  // place only when every one of its distinctive words is covered (no
+  // unmatched non-type token left), unless at least one of them was matched
+  // exactly rather than by near spelling.
+  const eligible = scored.filter(
+    (s) => s.matchedDistinctWeight > 0 && (s.hasExactDistinctMatch || !s.hasUnmatchedNonTypeToken)
+  )
   const ranked = [...eligible].sort((a, b) => {
     const aNamed = a.span !== null ? 1 : 0
     const bNamed = b.span !== null ? 1 : 0
@@ -554,6 +593,7 @@ export function match(index: PlaceMatcherIndex, text: string): PlaceMatchResult 
       index,
       indexed,
       queryTokens,
+      queryDistinctWords,
       joinedQuery,
       normalizedQuery,
       similarityOf
