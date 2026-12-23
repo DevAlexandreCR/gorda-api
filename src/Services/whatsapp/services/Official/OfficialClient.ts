@@ -30,6 +30,9 @@ export class OfficialClient implements WPClientInterface {
   private store: Store
   private msgQueue: QueueService = QueueService.getInstance()
   private QUEUE_NAME: string
+  // Guards against a reconnect (admin socket handler) racing a boot-time retry
+  // loop on the same singleton: both share this one run instead of overlapping.
+  private initializingPromise: Promise<void> | null = null
 
   constructor(private wpClient: WpClient) {
     this.config = {
@@ -77,19 +80,68 @@ export class OfficialClient implements WPClientInterface {
     return Promise.resolve('latest API')
   }
 
+  // The daily PM2 restart's boot check sometimes times out against the Graph
+  // API even though the line is otherwise healthy; a dedicated, longer timeout
+  // plus retries absorbs that without needing `this.config.timeout` (5000, used
+  // for sends) to grow.
+  private static readonly API_CONNECTION_TIMEOUT_MS = 10000
+  private static readonly API_CONNECTION_MAX_ATTEMPTS = 3
+  private static readonly API_CONNECTION_RETRY_DELAYS_MS = [1000, 3000]
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
   async initialize(): Promise<void> {
-    await this.testApiConnection()
-      .catch((error) => {
-        this.status = WpStates.UNPAIRED
-        this.triggerEvent(WpEvents.DISCONNECTED)
-        console.error('Failed to initialize WhatsApp API:', error)
-      })
-      .then(() => {
-        this.status = WpStates.CONNECTED
-        this.triggerEvent(WpEvents.AUTHENTICATED)
-        this.triggerEvent(WpEvents.READY)
-        console.log('WhatsApp API connection established successfully')
-      })
+    if (this.initializingPromise) {
+      return this.initializingPromise
+    }
+
+    this.initializingPromise = this.runInitialize().finally(() => {
+      this.initializingPromise = null
+    })
+
+    return this.initializingPromise
+  }
+
+  private async runInitialize(): Promise<void> {
+    let lastError: unknown
+    let connected = false
+
+    for (let attempt = 1; attempt <= OfficialClient.API_CONNECTION_MAX_ATTEMPTS; attempt++) {
+      try {
+        await this.testApiConnection()
+        connected = true
+        break
+      } catch (error) {
+        lastError = error
+        if (attempt < OfficialClient.API_CONNECTION_MAX_ATTEMPTS) {
+          await this.sleep(OfficialClient.API_CONNECTION_RETRY_DELAYS_MS[attempt - 1])
+        }
+      }
+    }
+
+    if (!connected) {
+      // Fail open: bring the line up anyway instead of leaving it dead until
+      // someone reconnects it from the admin. Never trigger DISCONNECTED here —
+      // WhatsAppClient.onDisconnected persists wpNotifications=false, which this
+      // boot-check failure must not cause.
+      console.error(
+        `Failed to initialize WhatsApp API for line ${this.wpClient.id} after ${OfficialClient.API_CONNECTION_MAX_ATTEMPTS} attempts; bringing it up anyway`,
+        lastError
+      )
+      Sentry.captureException(lastError)
+    }
+
+    // Triggered exactly once, outside the retry loop's try/catch, so a listener
+    // (e.g. WhatsAppClient.onReady) throwing synchronously cannot be mistaken
+    // for a failed connection check and cause a retry plus a duplicate READY.
+    this.status = WpStates.CONNECTED
+    this.triggerEvent(WpEvents.AUTHENTICATED)
+    this.triggerEvent(WpEvents.READY)
+    if (connected) {
+      console.log('WhatsApp API connection established successfully')
+    }
   }
 
   private async testApiConnection(): Promise<void> {
@@ -104,7 +156,7 @@ export class OfficialClient implements WPClientInterface {
             Authorization: `Bearer ${this.config.apiKey}`,
             'Content-Type': 'application/json',
           },
-          timeout: this.config.timeout,
+          timeout: OfficialClient.API_CONNECTION_TIMEOUT_MS,
         })
         .then((response) => {
           console.log('API connection test successful:', response.data)
@@ -112,6 +164,7 @@ export class OfficialClient implements WPClientInterface {
         })
         .catch((error) => {
           console.error('API connection test failed:', error.response?.data || error.message)
+          reject(error)
         })
     })
   }

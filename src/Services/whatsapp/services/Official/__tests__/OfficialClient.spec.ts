@@ -460,6 +460,140 @@ describe('OfficialClient.text outboundId convergence (fix-wp-notification-double
   })
 })
 
+describe('OfficialClient.initialize (fix: boot-time Graph API check hang/timeout)', () => {
+  let client: OfficialClient
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    jest.useFakeTimers()
+    client = new OfficialClient(wpClient)
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  function listenersFor(c: OfficialClient) {
+    const authenticated = jest.fn()
+    const ready = jest.fn()
+    const disconnected = jest.fn()
+    c.on(WpEvents.AUTHENTICATED, authenticated)
+    c.on(WpEvents.READY, ready)
+    c.on(WpEvents.DISCONNECTED, disconnected)
+    return { authenticated, ready, disconnected }
+  }
+
+  it('succeeds on the first try: one GET, AUTHENTICATED and READY once each, no Sentry, no DISCONNECTED', async () => {
+    mockedAxios.get.mockResolvedValue({ data: { id: 'phone-id' } })
+    const { authenticated, ready, disconnected } = listenersFor(client)
+
+    const initializePromise = client.initialize()
+    await jest.runAllTimersAsync()
+    await initializePromise
+
+    expect(mockedAxios.get).toHaveBeenCalledTimes(1)
+    expect(authenticated).toHaveBeenCalledTimes(1)
+    expect(ready).toHaveBeenCalledTimes(1)
+    expect(disconnected).not.toHaveBeenCalled()
+    expect(mockedSentry.captureException).not.toHaveBeenCalled()
+  })
+
+  it('retries after two failures and succeeds on the third attempt: 3 GETs, READY once, no Sentry', async () => {
+    mockedAxios.get
+      .mockRejectedValueOnce({ message: 'timeout of 10000ms exceeded' })
+      .mockRejectedValueOnce({ message: 'timeout of 10000ms exceeded' })
+      .mockResolvedValueOnce({ data: { id: 'phone-id' } })
+    const { authenticated, ready, disconnected } = listenersFor(client)
+
+    const initializePromise = client.initialize()
+    await jest.runAllTimersAsync()
+    await initializePromise
+
+    expect(mockedAxios.get).toHaveBeenCalledTimes(3)
+    expect(authenticated).toHaveBeenCalledTimes(1)
+    expect(ready).toHaveBeenCalledTimes(1)
+    expect(disconnected).not.toHaveBeenCalled()
+    expect(mockedSentry.captureException).not.toHaveBeenCalled()
+  })
+
+  it('fails open after three failures: 3 GETs, AUTHENTICATED/READY still fire once, Sentry reports it, DISCONNECTED never fires, and initialize() resolves', async () => {
+    const error = { message: 'timeout of 10000ms exceeded' }
+    mockedAxios.get.mockRejectedValue(error)
+    const { authenticated, ready, disconnected } = listenersFor(client)
+
+    const initializePromise = client.initialize()
+    await jest.runAllTimersAsync()
+
+    await expect(initializePromise).resolves.toBeUndefined()
+    expect(mockedAxios.get).toHaveBeenCalledTimes(3)
+    expect(authenticated).toHaveBeenCalledTimes(1)
+    expect(ready).toHaveBeenCalledTimes(1)
+    expect(disconnected).not.toHaveBeenCalled()
+    expect(mockedSentry.captureException).toHaveBeenCalledWith(error)
+  })
+
+  it('shares a single run across concurrent initialize() calls: one run worth of GETs, READY fires once', async () => {
+    mockedAxios.get.mockResolvedValue({ data: { id: 'phone-id' } })
+    const { ready } = listenersFor(client)
+
+    const first = client.initialize()
+    const second = client.initialize()
+    await jest.runAllTimersAsync()
+    await Promise.all([first, second])
+
+    expect(mockedAxios.get).toHaveBeenCalledTimes(1)
+    expect(ready).toHaveBeenCalledTimes(1)
+  })
+
+  it('runs a fresh check on a later call once the previous run has settled', async () => {
+    mockedAxios.get.mockResolvedValue({ data: { id: 'phone-id' } })
+
+    const first = client.initialize()
+    await jest.runAllTimersAsync()
+    await first
+
+    const second = client.initialize()
+    await jest.runAllTimersAsync()
+    await second
+
+    expect(mockedAxios.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses a 10 000ms timeout for the connection check GET', async () => {
+    mockedAxios.get.mockResolvedValue({ data: { id: 'phone-id' } })
+
+    const initializePromise = client.initialize()
+    await jest.runAllTimersAsync()
+    await initializePromise
+
+    const [, options] = mockedAxios.get.mock.calls[0]
+    expect(options).toMatchObject({ timeout: 10000 })
+  })
+
+  it('a READY listener throwing does not retry the connection check: GET called once, READY invoked once', async () => {
+    mockedAxios.get.mockResolvedValue({ data: { id: 'phone-id' } })
+    const readyError = new Error('listener boom')
+    const ready = jest.fn(() => {
+      throw readyError
+    })
+    client.on(WpEvents.READY, ready)
+
+    const initializePromise = client.initialize()
+    // Attach a handler immediately so the rejection that surfaces while
+    // draining fake timers below is never briefly unhandled.
+    const settled = initializePromise.then(
+      () => ({ status: 'resolved' as const }),
+      (error) => ({ status: 'rejected' as const, error })
+    )
+    await jest.runAllTimersAsync()
+
+    const result = await settled
+    expect(result).toEqual({ status: 'rejected', error: readyError })
+    expect(mockedAxios.get).toHaveBeenCalledTimes(1)
+    expect(ready).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('OfficialClient.requestContactInfo (design: support-wp-bsuid-phone-request D3)', () => {
   let client: OfficialClient
   const mockedStore = Store.getInstance() as unknown as {
