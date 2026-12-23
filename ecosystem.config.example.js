@@ -12,7 +12,7 @@ module.exports = {
     cwd: '/path/to/wp-api',
     watch: false,
     instances: 1,
-    cron_restart: '0 6 * * *',
+    cron_restart: '0 10 * * *',
     wait_ready: true
   }]
 }

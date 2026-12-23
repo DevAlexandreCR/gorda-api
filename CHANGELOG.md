@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Cloud API line no longer stays dead after a restart when the boot-time Graph API check fails or times out: `OfficialClient.initialize` retries the check up to 3 times (10s timeout, 1s/3s backoff) and then brings the line up anyway, reporting the failure to Sentry, instead of emitting `DISCONNECTED` (which would have switched `wpNotifications` off). Concurrent initializations on the same client (e.g. an admin reconnect while a boot retry is still running) now share one run. The example ecosystem's daily restart moved to `10:00 UTC` (05:00 Bogotá).
 - The API no longer rewrites its locale files at runtime (`Locale`'s `i18n.configure` now sets `updateFiles: false`), which previously left `build/src/locales/es.json` owned by `root` (the PM2 process) and broke the next deploy's TypeScript build (`TS5033 … EACCES`). A vehicle color with no catalog translation now shows the stored color name (`Locale.translateColor`) instead of the literal `colors.<name>` placeholder in `SERVICE_ASSIGNED` and the agent context. `scripts/deploy/deploy.sh` now removes build files it does not own before compiling, so a leftover root-owned file from before this fix no longer blocks the deploy that ships it.
 
 ### Added
