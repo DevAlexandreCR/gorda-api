@@ -141,6 +141,15 @@ jest.mock('../../../Repositories/MessageRepository', () => ({
   },
 }))
 
+jest.mock('../../../Repositories/OutboundDeliveryRepository', () => ({
+  __esModule: true,
+  default: jest.fn().mockImplementation(() => ({
+    recordAccepted: jest.fn(),
+    recordRefused: jest.fn(),
+    applyStatus: jest.fn(),
+  })),
+}))
+
 // Design D9/D13, task 7.4: the service-action step executes through cancelService/
 // insistService (task 7.2). Mocked here the same way TurnDispatcher.spec.ts mocks them,
 // so these tests assert only on the wiring (which id, which session, which send

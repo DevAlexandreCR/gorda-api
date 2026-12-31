@@ -1,4 +1,4 @@
-import { currentPeriod, currentDayOfMonth } from '../BogotaTime'
+import { currentPeriod, currentDayOfMonth, dayStart, dayEnd } from '../BogotaTime'
 
 describe('BogotaTime', () => {
   afterEach(() => {
@@ -39,5 +39,14 @@ describe('BogotaTime', () => {
 
     expect(currentPeriod()).toBe('2026-03')
     expect(currentDayOfMonth()).toBe(1)
+  })
+
+  it('starts and ends a day at Bogota midnight, not UTC midnight', () => {
+    expect(dayStart('2027-01-31')).toBe(Date.parse('2027-01-31T05:00:00Z') / 1000)
+    expect(dayEnd('2027-01-31')).toBe(Date.parse('2027-02-01T04:59:59Z') / 1000)
+  })
+
+  it('leaves no gap between consecutive days', () => {
+    expect(dayStart('2027-03-01')).toBe(dayEnd('2027-02-28') + 1)
   })
 })

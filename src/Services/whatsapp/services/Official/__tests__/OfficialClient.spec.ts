@@ -33,6 +33,17 @@ jest.mock('../../../../../Repositories/MessageRepository', () => ({
   },
 }))
 
+const mockOutboundDeliveries = {
+  recordAccepted: jest.fn(),
+  recordRefused: jest.fn(),
+  applyStatus: jest.fn(),
+}
+
+jest.mock('../../../../../Repositories/OutboundDeliveryRepository', () => ({
+  __esModule: true,
+  default: jest.fn().mockImplementation(() => mockOutboundDeliveries),
+}))
+
 import axios from 'axios'
 import * as Sentry from '@sentry/node'
 import { OfficialClient } from '../OfficialClient'
@@ -45,9 +56,26 @@ import MessageRepository from '../../../../../Repositories/MessageRepository'
 import { sanitizeInteractiveForOfficial } from '../Constants/InteractiveLimits'
 import { Interactive } from '../Constants/Interactive'
 import { ChatBotMessage } from '../../../../../Types/ChatBotMessage'
+import Container from '../../../../../Container/Container'
+import DateHelper from '../../../../../Helpers/DateHelper'
 
 const mockedAxios = axios as jest.Mocked<typeof axios>
 const mockedSentry = Sentry as jest.Mocked<typeof Sentry>
+const { AxiosError, isAxiosError } = jest.requireActual<typeof import('axios')>('axios')
+
+mockedAxios.isAxiosError.mockImplementation(isAxiosError)
+
+function buildAxiosError(code: string, response?: { status: number; data: unknown }) {
+  return new AxiosError(
+    'request failed',
+    code,
+    undefined,
+    undefined,
+    response as unknown as ConstructorParameters<typeof AxiosError>[4]
+  )
+}
+
+const flushPromises = () => new Promise((resolve) => setImmediate(resolve))
 
 const wpClient: WpClient = {
   id: 'wp-client-1',
@@ -665,5 +693,313 @@ describe('OfficialClient.requestContactInfo (design: support-wp-bsuid-phone-requ
     expect(logSpy).toHaveBeenCalledWith(error.response.data)
 
     logSpy.mockRestore()
+  })
+})
+
+describe('OfficialClient outbound delivery ledger (spec: wp-outbound-delivery-tracking)', () => {
+  const NOW = 1798600000
+  const PHONE = '573001234567'
+  const BSUID = 'CO.4510540692592955'
+  const SENSITIVE_SQL = 'INSERT INTO whatsapp_outbound_deliveries'
+
+  const mockedStore = Store.getInstance() as unknown as {
+    findClientById: jest.Mock
+    getChatById: jest.Mock
+  }
+  const mockedMessageRepository = MessageRepository as jest.Mocked<typeof MessageRepository>
+  const unhandledRejection = jest.fn()
+
+  let client: OfficialClient
+  let logSpy: jest.SpyInstance
+  let warnSpy: jest.SpyInstance
+  let errorSpy: jest.SpyInstance
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockOutboundDeliveries.recordAccepted.mockReset().mockResolvedValue(undefined)
+    mockOutboundDeliveries.recordRefused.mockReset().mockResolvedValue(undefined)
+    jest.spyOn(DateHelper, 'unix').mockReturnValue(NOW)
+    logSpy = jest.spyOn(console, 'log').mockImplementation(() => {})
+    warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
+    process.on('unhandledRejection', unhandledRejection)
+
+    client = new OfficialClient(wpClient)
+    mockedStore.findClientById.mockReturnValue(undefined)
+    mockedStore.getChatById.mockResolvedValue({ id: 'chat-1' })
+    mockedAxios.post.mockResolvedValue({ data: { messages: [{ id: 'wamid.1' }] } })
+  })
+
+  afterEach(async () => {
+    await flushPromises()
+    process.off('unhandledRejection', unhandledRejection)
+    jest.restoreAllMocks()
+    expect(unhandledRejection).not.toHaveBeenCalled()
+  })
+
+  function buildKindMessage(outboundId?: string): ChatBotMessage {
+    return { ...buildMessage(null), id: 'DRIVER_ARRIVED', outboundId }
+  }
+
+  const repositoryFailures: [string, () => void][] = [
+    [
+      'rejects',
+      () => {
+        const failure = Object.assign(new Error('db down'), { sql: SENSITIVE_SQL })
+        mockOutboundDeliveries.recordAccepted.mockRejectedValue(failure)
+        mockOutboundDeliveries.recordRefused.mockRejectedValue(failure)
+      },
+    ],
+    [
+      'throws synchronously',
+      () => {
+        const failure = () => {
+          throw Object.assign(new Error('db down'), { sql: SENSITIVE_SQL })
+        }
+        mockOutboundDeliveries.recordAccepted.mockImplementation(failure)
+        mockOutboundDeliveries.recordRefused.mockImplementation(failure)
+      },
+    ],
+    [
+      'cannot be resolved',
+      () => {
+        jest.spyOn(Container, 'getOutboundDeliveryRepository').mockImplementation(() => {
+          throw Object.assign(new Error('db down'), { sql: SENSITIVE_SQL })
+        })
+      },
+    ],
+  ]
+
+  function expectOnlyFailureMessageLogged() {
+    expect(errorSpy.mock.calls).toEqual([['Outbound delivery record failed:', 'db down']])
+  }
+
+  describe('text()', () => {
+    it('records an accepted send with the wamid, kind, recipient and chat row id', async () => {
+      await client.text(`${PHONE}@c.us`, buildKindMessage())
+
+      expect(mockOutboundDeliveries.recordAccepted.mock.calls).toEqual([
+        [
+          {
+            wpClientId: wpClient.id,
+            transport: 'api-official',
+            recipient: PHONE,
+            messageKind: 'DRIVER_ARRIVED',
+            providerMessageId: 'wamid.1',
+            chatMessageId: 'wamid.1',
+            acceptedAt: NOW,
+          },
+        ],
+      ])
+      expect(mockOutboundDeliveries.recordRefused).not.toHaveBeenCalled()
+    })
+
+    it('keeps the wamid as provider id and the outboundId as chat row id when both exist', async () => {
+      await client.text(`${PHONE}@c.us`, buildKindMessage('turn-outbound-id-1'))
+
+      expect(mockOutboundDeliveries.recordAccepted).toHaveBeenCalledWith(
+        expect.objectContaining({
+          providerMessageId: 'wamid.1',
+          chatMessageId: 'turn-outbound-id-1',
+        })
+      )
+      expect(mockedMessageRepository.addMessage).toHaveBeenCalledWith(
+        wpClient.id,
+        'chat-1',
+        expect.objectContaining({ id: 'turn-outbound-id-1' })
+      )
+    })
+
+    it('records nothing and logs a line when the response carries no provider id', async () => {
+      mockedAxios.post.mockResolvedValue({ data: { messages: [] } })
+
+      await expect(client.text(`${PHONE}@c.us`, buildKindMessage())).resolves.toBeUndefined()
+
+      expect(mockOutboundDeliveries.recordAccepted).not.toHaveBeenCalled()
+      expect(mockOutboundDeliveries.recordRefused).not.toHaveBeenCalled()
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(PHONE)
+      expect(mockedMessageRepository.addMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not wait for the ledger write: text() resolves while it never settles', async () => {
+      mockOutboundDeliveries.recordAccepted.mockReturnValue(new Promise(() => {}))
+
+      await expect(client.text(`${PHONE}@c.us`, buildKindMessage())).resolves.toBeUndefined()
+    })
+
+    it('records the provider code and message, and still rejects with the same error', async () => {
+      const data = { error: { code: 131056, message: 'Pair rate limit hit' } }
+      const error = buildAxiosError('ERR_BAD_REQUEST', { status: 400, data })
+      mockedAxios.post.mockRejectedValue(error)
+
+      await expect(client.text(`${PHONE}@c.us`, buildKindMessage())).rejects.toBe(error)
+
+      expect(mockOutboundDeliveries.recordRefused.mock.calls).toEqual([
+        [
+          {
+            wpClientId: wpClient.id,
+            transport: 'api-official',
+            recipient: PHONE,
+            messageKind: 'DRIVER_ARRIVED',
+            errorCode: '131056',
+            errorTitle: 'Pair rate limit hit',
+            failedAt: NOW,
+          },
+        ],
+      ])
+      expect(mockOutboundDeliveries.recordAccepted).not.toHaveBeenCalled()
+      expect(mockedMessageRepository.addMessage).not.toHaveBeenCalled()
+      expect(logSpy).toHaveBeenCalledWith(data)
+    })
+
+    it.each([
+      [
+        'http_502 for an answer without a provider code',
+        buildAxiosError('ERR_BAD_RESPONSE', { status: 502, data: '<html>Bad Gateway</html>' }),
+        'http_502',
+      ],
+      [
+        'http_504 for an empty answer whose axios code is ETIMEDOUT',
+        buildAxiosError('ETIMEDOUT', { status: 504, data: null }),
+        'http_504',
+      ],
+      [
+        'the provider code 0, which is a real code',
+        buildAxiosError('ERR_BAD_REQUEST', { status: 401, data: { error: { code: 0 } } }),
+        '0',
+      ],
+      ['timeout for ECONNABORTED', buildAxiosError('ECONNABORTED'), 'timeout'],
+      ['timeout for ETIMEDOUT', buildAxiosError('ETIMEDOUT'), 'timeout'],
+      ['network for any other code without a response', buildAxiosError('ENOTFOUND'), 'network'],
+    ])('records %s', async (_name, error, errorCode) => {
+      mockedAxios.post.mockRejectedValue(error)
+
+      await expect(client.text(`${PHONE}@c.us`, buildKindMessage())).rejects.toBe(error)
+
+      expect(mockOutboundDeliveries.recordRefused).toHaveBeenCalledTimes(1)
+      expect(mockOutboundDeliveries.recordRefused).toHaveBeenCalledWith(
+        expect.objectContaining({ errorCode, errorTitle: null })
+      )
+    })
+
+    it('records nothing for a non-request error that reaches the catch', async () => {
+      const error = new Error('chat row failed')
+      mockedMessageRepository.addMessage.mockImplementationOnce(() => {
+        throw error
+      })
+
+      await expect(client.text(`${PHONE}@c.us`, buildKindMessage())).rejects.toBe(error)
+
+      expect(mockOutboundDeliveries.recordAccepted).not.toHaveBeenCalled()
+      expect(mockOutboundDeliveries.recordRefused).not.toHaveBeenCalled()
+    })
+
+    it.each(repositoryFailures)(
+      'an accepted send is unaffected when the repository %s',
+      async (_name, breakRepository) => {
+        breakRepository()
+
+        await expect(client.text(`${PHONE}@c.us`, buildKindMessage())).resolves.toBeUndefined()
+        await flushPromises()
+
+        expect(mockedMessageRepository.addMessage).toHaveBeenCalledTimes(1)
+        expect(mockedMessageRepository.addMessage).toHaveBeenCalledWith(
+          wpClient.id,
+          'chat-1',
+          expect.objectContaining({ id: 'wamid.1' })
+        )
+        expect(mockOutboundDeliveries.recordRefused).not.toHaveBeenCalled()
+        expectOnlyFailureMessageLogged()
+      }
+    )
+
+    it.each(repositoryFailures)(
+      'a refused send still rejects with its own error when the repository %s',
+      async (_name, breakRepository) => {
+        breakRepository()
+        const error = buildAxiosError('ECONNABORTED')
+        mockedAxios.post.mockRejectedValue(error)
+
+        await expect(client.text(`${PHONE}@c.us`, buildKindMessage())).rejects.toBe(error)
+        await flushPromises()
+
+        expect(mockedMessageRepository.addMessage).not.toHaveBeenCalled()
+        expectOnlyFailureMessageLogged()
+      }
+    )
+  })
+
+  describe('requestContactInfo()', () => {
+    it('records the accepted request with kind ASK_FOR_PHONE_NUMBER and the user id as recipient', async () => {
+      await client.requestContactInfo(BSUID, 'hola')
+
+      expect(mockOutboundDeliveries.recordAccepted.mock.calls).toEqual([
+        [
+          {
+            wpClientId: wpClient.id,
+            transport: 'api-official',
+            recipient: BSUID,
+            messageKind: 'ASK_FOR_PHONE_NUMBER',
+            providerMessageId: 'wamid.1',
+            chatMessageId: null,
+            acceptedAt: NOW,
+          },
+        ],
+      ])
+      expect(logSpy).toHaveBeenCalledWith('Contact info requested for', BSUID, 'wamid', 'wamid.1')
+    })
+
+    it('records nothing when the response carries no provider id', async () => {
+      mockedAxios.post.mockResolvedValue({ data: {} })
+
+      await expect(client.requestContactInfo(BSUID, 'hola')).resolves.toBeUndefined()
+
+      expect(mockOutboundDeliveries.recordAccepted).not.toHaveBeenCalled()
+      expect(mockOutboundDeliveries.recordRefused).not.toHaveBeenCalled()
+    })
+
+    it('records a refused request and still throws the same error', async () => {
+      const data = { error: { code: 131062, message: 'Unsupported recipient' } }
+      const error = buildAxiosError('ERR_BAD_REQUEST', { status: 400, data })
+      mockedAxios.post.mockRejectedValue(error)
+
+      await expect(client.requestContactInfo(BSUID, 'hola')).rejects.toBe(error)
+
+      expect(mockOutboundDeliveries.recordRefused.mock.calls).toEqual([
+        [
+          {
+            wpClientId: wpClient.id,
+            transport: 'api-official',
+            recipient: BSUID,
+            messageKind: 'ASK_FOR_PHONE_NUMBER',
+            errorCode: '131062',
+            errorTitle: 'Unsupported recipient',
+            failedAt: NOW,
+          },
+        ],
+      ])
+      expect(logSpy).toHaveBeenCalledWith(data)
+    })
+
+    it.each(repositoryFailures)(
+      'neither outcome changes when the repository %s',
+      async (_name, breakRepository) => {
+        breakRepository()
+
+        await expect(client.requestContactInfo(BSUID, 'hola')).resolves.toBeUndefined()
+        await flushPromises()
+        expectOnlyFailureMessageLogged()
+        expect(mockOutboundDeliveries.recordRefused).not.toHaveBeenCalled()
+
+        errorSpy.mockClear()
+        const error = buildAxiosError('ECONNABORTED')
+        mockedAxios.post.mockRejectedValue(error)
+
+        await expect(client.requestContactInfo(BSUID, 'hola')).rejects.toBe(error)
+        await flushPromises()
+        expectOnlyFailureMessageLogged()
+      }
+    )
   })
 })

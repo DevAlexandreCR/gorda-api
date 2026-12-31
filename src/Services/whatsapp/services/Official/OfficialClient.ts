@@ -6,9 +6,10 @@ import { WpStates } from '../../constants/WpStates'
 import { WPClientInterface } from '../../interfaces/WPClientInterface'
 import { WpChatInterface } from '../../interfaces/WpChatInterface'
 import { Config } from './Constants/Config'
-import axios from 'axios'
+import axios, { AxiosError } from 'axios'
 import { WpClients } from '../../constants/WPClients'
 import { Store } from '../../../store/Store'
+import Container from '../../../../Container/Container'
 import { WpChatAdapter } from './Adapters/WpChatAdapter'
 import MessageRepository from '../../../../Repositories/MessageRepository'
 import { MessageTypes } from '../../constants/MessageTypes'
@@ -266,10 +267,72 @@ export class OfficialClient implements WPClientInterface {
       })
       const wamid = response.data.messages?.[0]?.id
       console.log('Contact info requested for', userId, 'wamid', wamid)
+      this.recordAcceptedSend(userId, MessagesEnum.ASK_FOR_PHONE_NUMBER, wamid, null)
     } catch (error: any) {
       console.log(error.response?.data)
+      this.recordRefusedSend(userId, MessagesEnum.ASK_FOR_PHONE_NUMBER, error)
       throw error
     }
+  }
+
+  // Runs on the send path without being awaited, and app.ts exits the process on
+  // an unhandled rejection: everything, including resolving the repository, must
+  // stay inside this try. Only error.message is logged because Sequelize errors
+  // carry the SQL and its bindings.
+  private async writeDelivery(write: () => Promise<void>): Promise<void> {
+    try {
+      await write()
+    } catch (error: any) {
+      console.error('Outbound delivery record failed:', error?.message)
+    }
+  }
+
+  private recordAcceptedSend(
+    recipient: string,
+    messageKind: string,
+    providerMessageId: string | undefined,
+    chatMessageId: string | null
+  ): void {
+    this.writeDelivery(async () => {
+      if (!providerMessageId) {
+        console.warn('Outbound message accepted without a provider id, not recorded:', messageKind)
+        return
+      }
+      await Container.getOutboundDeliveryRepository().recordAccepted({
+        wpClientId: this.wpClient.id,
+        transport: this.serviceName,
+        recipient,
+        messageKind,
+        providerMessageId,
+        chatMessageId,
+        acceptedAt: DateHelper.unix(),
+      })
+    })
+  }
+
+  private recordRefusedSend(recipient: string, messageKind: string, error: unknown): void {
+    this.writeDelivery(async () => {
+      if (!axios.isAxiosError(error)) {
+        return
+      }
+      await Container.getOutboundDeliveryRepository().recordRefused({
+        wpClientId: this.wpClient.id,
+        transport: this.serviceName,
+        recipient,
+        messageKind,
+        errorCode: this.getRefusalCode(error),
+        errorTitle: error.response?.data?.error?.message ?? null,
+        failedAt: DateHelper.unix(),
+      })
+    })
+  }
+
+  private getRefusalCode(error: AxiosError<any>): string {
+    if (error.response) {
+      const providerCode = error.response.data?.error?.code
+      return String(providerCode ?? `http_${error.response.status}`)
+    }
+    return error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' ? 'timeout' : 'network'
   }
 
   async text(phoneNumber: string, message: ChatBotMessage): Promise<void> {
@@ -318,10 +381,12 @@ export class OfficialClient implements WPClientInterface {
             interactiveReply: null,
           })
           resolve()
+          this.recordAcceptedSend(phone, message.id, wamid, msgId)
         })
         .catch((error) => {
           console.log(error.response?.data)
           reject(error)
+          this.recordRefusedSend(phone, message.id, error)
         })
     })
   }

@@ -1,10 +1,32 @@
 import { Request, Response, Router } from 'express'
+import dayjs from 'dayjs'
+import utc from 'dayjs/plugin/utc'
+import Container from '../../../Container/Container'
 import { requireAuth, requireStaffToken } from '../../../Middlewares/Authorization'
 import ChatRepository from '../../../Repositories/ChatRepository'
 import MessageRepository from '../../../Repositories/MessageRepository'
 import SessionRepository from '../../../Repositories/SessionRepository'
 import { SessionStatuses } from '../../../Types/SessionStatuses'
 import { completeMetaEmbeddedSignup } from '../../../Services/whatsapp/MetaEmbeddedSignup'
+
+dayjs.extend(utc)
+
+const MAX_REPORT_DAYS = 92
+
+function isReportDate(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    dayjs.utc(value).format('YYYY-MM-DD') === value
+  )
+}
+
+function reportRangeError(startDate: string, endDate: string): string | null {
+  const days = dayjs.utc(endDate).diff(dayjs.utc(startDate), 'day') + 1
+  if (days < 1) return 'endDate must not be before startDate'
+  if (days > MAX_REPORT_DAYS) return `The date range cannot exceed ${MAX_REPORT_DAYS} days`
+  return null
+}
 
 const controller = Router()
 
@@ -25,6 +47,42 @@ controller.post('/embedded-signup', requireStaffToken, async (req: Request, res:
 })
 
 controller.use(requireAuth)
+
+controller.get('/delivery-report', async (req: Request, res: Response) => {
+  const { startDate, endDate } = req.query
+  if (!isReportDate(startDate) || !isReportDate(endDate)) {
+    return res.status(400).json({
+      success: false,
+      message: 'startDate and endDate are required as valid YYYY-MM-DD dates',
+      data: {},
+    })
+  }
+
+  const rangeError = reportRangeError(startDate, endDate)
+  if (rangeError) {
+    return res.status(400).json({ success: false, message: rangeError, data: {} })
+  }
+
+  try {
+    const repository = Container.getOutboundDeliveryRepository()
+    const [rows, failures] = await Promise.all([
+      repository.getDeliveryReport(startDate, endDate),
+      repository.getFailureBreakdown(startDate, endDate),
+    ])
+
+    return res.status(200).json({
+      success: true,
+      data: { rows, failures },
+    })
+  } catch (error) {
+    console.error('Error fetching whatsapp delivery report:', (error as Error).message)
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+      data: {},
+    })
+  }
+})
 
 controller.get('/clients/:wpClientId/chats', async (req: Request, res: Response) => {
   try {

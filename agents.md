@@ -50,6 +50,19 @@ This document explains the agents (long-running services, jobs, and helper modul
 - **`ForceDisconnect` service** — internal helper called when an admin disables a vehicle or toggles `selectable=false` on an active link. It deletes the assignment, removes the RTDB node, and sends an FCM data payload `{ type: "force_disconnect", reason }` to the driver via the existing FCM path.
 - **`AutoPromoteVehicle` service** — picks the most recently-linked eligible vehicle (`ORDER BY added_at DESC LIMIT 1`) and updates `drivers.selected_vehicle_id`; sets `NULL` if no eligible link exists. Called on `setSelectable=false` and on `vehicles.enabled=false` for every affected driver.
 
+### 1.6 Outbound Delivery Ledger (`src/Repositories/OutboundDeliveryRepository.ts`)
+- One row per outbound message attempt on the Official transport in `whatsapp_outbound_deliveries`: line, recipient, transport, message kind, provider message id (wamid), chat row id, status and per-status times (unix seconds), error, and pricing. Unique on `(wp_client_id, provider_message_id)`. Baileys sends are not recorded, and there is no retention.
+- **No Sequelize model, on purpose**: outside production `Container.initialize` runs `sync({ alter: true })`, so without a model the migration stays the table's only definition. The repository runs raw SQL on the `Sequelize` instance given to its constructor (`Container.getOutboundDeliveryRepository()`).
+- **Writes** (one statement each): `recordAccepted` (upsert; fills recipient, kind, chat row id and acceptance time, never status, error or pricing), `recordRefused` (plain insert, `failed`, no wamid) and `applyStatus` (upsert from a status event; creates the row if the event beat the send confirmation, or if there was none).
+- **Status order**: `accepted` < `sent` < `failed` < `delivered` < `read`. The status only moves up, so arrival order and duplicates do not matter. Each status time and the failure code and title keep the first value received, whichever status wins.
+- **Pricing**: the raw `pricing` object plus `billable`, `category` and `type`, written together from the highest-ranked event that carried pricing. No pricing means `billable` NULL (unknown), not free.
+- **Where sends are recorded**: `OfficialClient.text()` (after the send promise is resolved or rejected) and `requestContactInfo()` (kind `ASK_FOR_PHONE_NUMBER`, no chat row). The kind is the catalog id on the message; `DEFAULT_MESSAGE` is a chatbot reply. An accepted response without a wamid records nothing. A failure is recorded only for a failed HTTP request, with the provider's code, else `http_<status>`, `timeout` or `network`.
+- **A ledger failure cannot affect a send**: the writes are never awaited, and the helper keeps the whole write, repository resolution included, inside a `try/catch` that logs `error.message` only (Sequelize errors carry the SQL and its bindings). This matters because `app.ts` exits the process on an unhandled rejection.
+- **Status events**: `MessageController.recordStatusEvents` takes `value.statuses` of a `messages` change. The webhook starts it without awaiting, before the `value.errors` and empty-`messages` checks, so inbound handling never waits for it and it never rejects. Events are written concurrently, each with its own `try/catch`. Events for an unconfigured line are dropped; events without an id, with a status other than `sent`/`delivered`/`read`/`failed`, or with an invalid timestamp (not a positive number) are ignored and logged without the recipient. Status events create no chat message, session or turn.
+- **Report**: `GET /whatsapp/delivery-report?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` (`AdminChatController`, `requireAuth`). Both dates are required and inclusive, the end cannot precede the start, and the range is at most 92 days (400 otherwise). It returns `data.rows`, one per Bogotá day of `created_at`, line, transport and kind (`attempted`, `delivered` including read, `read`, `failed`, `pending` for neither delivered nor failed, and over delivered rows `billed` (billable), `free` (not billable) and `pricingUnknown` (unknown)), and `data.failures`, the rows in `failed` status counted by line, transport and error code, most frequent first.
+- **Rows with no kind** (`messageKind: null`) come from status events that have no recorded send: messages sent before the ledger existed, a timed-out request that Meta did accept (it shows twice: one `timeout` failure plus one kindless row), a send whose ledger write failed or was lost in a restart, and possibly, on a coexistence line, messages sent from the phone's app.
+- **Tests**: every spec that loads `OfficialClient` or `MessageController` mocks this repository at file level, so no unit test can write to a database.
+
 ## 2. Background Jobs (`src/Jobs`)
 
 | Job | File | Purpose | Trigger |
@@ -96,6 +109,20 @@ Rollback: raising `DRIVER_STALE_SECONDS` back up disables eviction; the heartbea
 - `VehicleRepository` — `findByNormalizedPlate`, `findById`, `create`, `update`, `setEnabled`, `search`, `findWithLinkedDrivers`, and `findOrCreateByPlate` (uses `SELECT … FOR UPDATE` inside a transaction).
 - `DriverVehicleRepository` — `listForDriver`, `link`, `setSelectable`, `findEligibleForDriver`, `findMostRecentEligible`.
 - `ActiveVehicleAssignmentRepository` — `acquire`, `releaseByDriver`, `releaseByVehicle`, `findByDriver`, `findByVehicle`.
+
+### 4.3 Scratch Database (migrations and raw SQL)
+Try migration `up`/`down` and raw SQL semantics on a scratch database, never on the dev one. An environment variable cannot redirect the API's commands (`config.js` loads `.env` with `override: true`), so the scratch URL is always passed explicitly. The dev database receives schema changes only through `npm run migrate:sql:development`.
+1. Check that dev has no pending migration other than the one being written (`npx sequelize-cli db:migrate:status --env development`), then, from `dock/`, create the scratch database with the dev schema and migration history (this only reads from dev):
+   ```bash
+   docker compose exec postgres sh -lc 'createdb -U "$POSTGRES_USER" gorda_scratch \
+     && pg_dump -U "$POSTGRES_USER" --schema-only "$POSTGRES_DB" | psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" gorda_scratch \
+     && pg_dump -U "$POSTGRES_USER" --data-only --table="\"SequelizeMeta\"" "$POSTGRES_DB" | psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" gorda_scratch'
+   ```
+   The shell has no `pipefail`: confirm that `"SequelizeMeta"` has the same row count in both databases.
+2. Build the scratch URL from the dev `DATABASE_URL` by replacing only the database name. Do not print it.
+3. Migrate only with `npx sequelize-cli db:migrate --url "<scratch-url>"` (and `db:migrate:undo --url ...`), and check that the "Parsed url" line names the scratch database. Never use `npm run migrate:sql:development` for it: that always resolves to dev.
+4. Exercise repository SQL from a throwaway script that builds `new Sequelize(scratchUrl)`, asserts that `SELECT current_database()` returns the scratch database before any write, and passes that instance to the repository.
+5. Drop the scratch database with `dropdb` when done.
 
 ## 5. Notification Agents
 

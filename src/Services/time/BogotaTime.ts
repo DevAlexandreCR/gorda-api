@@ -24,3 +24,11 @@ export function periodStart(period: string): number {
 export function periodEnd(period: string): number {
   return dayjs.tz(period, BOGOTA_TIMEZONE).endOf('month').unix()
 }
+
+export function dayStart(day: string): number {
+  return dayjs.tz(day, BOGOTA_TIMEZONE).startOf('day').unix()
+}
+
+export function dayEnd(day: string): number {
+  return dayjs.tz(day, BOGOTA_TIMEZONE).endOf('day').unix()
+}

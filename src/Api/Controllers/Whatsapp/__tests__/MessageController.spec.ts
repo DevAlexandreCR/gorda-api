@@ -50,8 +50,19 @@ jest.mock('../../../../Services/whatsapp/policies/InboundMessageDedupCache', () 
   },
 }))
 
+const mockApplyStatus = jest.fn()
+
+jest.mock('../../../../Repositories/OutboundDeliveryRepository', () => ({
+  __esModule: true,
+  default: jest.fn().mockImplementation(() => ({
+    applyStatus: (...args: unknown[]) => mockApplyStatus(...args),
+  })),
+}))
+
 import {
   processOfficialMessage,
+  processWebhookPayload,
+  recordStatusEvents,
   classifyInboundType,
   handleUserIdUpdate,
   ASK_FOR_PHONE_NUMBER_FALLBACK,
@@ -63,6 +74,23 @@ import { MessageTypes } from '../../../../Services/whatsapp/constants/MessageTyp
 import { Interactive } from '../../../../Services/whatsapp/services/Official/Constants/Interactive'
 import { MessagesEnum } from '../../../../Services/chatBot/MessagesEnum'
 import BsuidPendingStore from '../../../../Services/whatsapp/services/Official/BsuidPendingStore'
+import { OfficialClient } from '../../../../Services/whatsapp/services/Official/OfficialClient'
+import Container from '../../../../Container/Container'
+import {
+  BILLABLE_PRICING,
+  FREE_PRICING,
+  LINE_ID,
+  MESSAGE_ID,
+  RECIPIENT,
+  STATUS_TIMESTAMP,
+  buildDeliveredStatus,
+  buildFailedStatus,
+  buildInboundTextMessage,
+  buildReadStatus,
+  buildSentStatus,
+  buildStatusValue,
+  buildWebhookPayload,
+} from './fixtures/statusPayloads'
 
 describe('processOfficialMessage interactive list_reply normalization (design D10, task 5.1)', () => {
   const wpClientService = { triggerEvent: jest.fn() } as any
@@ -626,5 +654,340 @@ describe('handleUserIdUpdate (support-wp-bsuid-phone-request, task 9.1)', () => 
     ).resolves.toBeUndefined()
 
     expect(store.relinkClientUserId).toHaveBeenCalledWith('CO.unknown2', 'CO.new2')
+  })
+})
+
+// Spec: wp-outbound-delivery-tracking (track-whatsapp-delivery-billing, task 3.1). The merge
+// rules live in SQL, so these cases assert what the handler hands to the repository.
+describe('Cloud API status events (track-whatsapp-delivery-billing, task 3.1)', () => {
+  const store = Store.getInstance() as any
+  const wpClientService = {
+    triggerEvent: jest.fn(),
+    sendMessage: jest.fn(),
+    requestContactInfo: jest.fn(),
+  } as any
+  let logSpy: jest.SpyInstance
+  let getInstanceSpy: jest.SpyInstance
+
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+  const loggedText = () => JSON.stringify(logSpy.mock.calls)
+
+  const expectConversationUntouched = () => {
+    expect(getInstanceSpy).not.toHaveBeenCalled()
+    expect(store.getChatById).not.toHaveBeenCalled()
+    expect(store.storeOrLinkClient).not.toHaveBeenCalled()
+    expect(MessageRepository.addMessage).not.toHaveBeenCalled()
+    expect(IgnoredInboundMessageAuditRepository.recordIgnoredEvent).not.toHaveBeenCalled()
+    expect(wpClientService.triggerEvent).not.toHaveBeenCalled()
+    expect(wpClientService.sendMessage).not.toHaveBeenCalled()
+    expect(wpClientService.requestContactInfo).not.toHaveBeenCalled()
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockApplyStatus.mockReset().mockResolvedValue(undefined)
+    ;(MessageRepository.addMessage as jest.Mock).mockResolvedValue(undefined)
+    store.wpClients = { [LINE_ID]: { id: LINE_ID, chatBot: false } }
+    store.getChatById = jest.fn().mockResolvedValue({ id: 'chat-1' })
+    store.findClientById = jest.fn().mockReturnValue(undefined)
+    store.storeOrLinkClient = jest.fn()
+    getInstanceSpy = jest.spyOn(OfficialClient, 'getInstance').mockReturnValue(wpClientService)
+    logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+  })
+
+  afterEach(async () => {
+    await flush()
+    logSpy.mockRestore()
+    getInstanceSpy.mockRestore()
+  })
+
+  describe('Provider status events update the record', () => {
+    it('Message delivered: hands over the status and its time in integer seconds', async () => {
+      await processWebhookPayload(buildWebhookPayload({ statuses: [buildDeliveredStatus()] }))
+
+      expect(mockApplyStatus).toHaveBeenCalledTimes(1)
+      expect(mockApplyStatus).toHaveBeenCalledWith({
+        wpClientId: LINE_ID,
+        transport: 'api-official',
+        providerMessageId: MESSAGE_ID,
+        status: 'delivered',
+        timestamp: STATUS_TIMESTAMP,
+        recipient: RECIPIENT,
+        errorCode: null,
+        errorTitle: null,
+        pricing: null,
+      })
+    })
+
+    it('Message read: hands over delivered and read, each with its own time', async () => {
+      await processWebhookPayload(buildWebhookPayload({ statuses: [buildDeliveredStatus()] }))
+      await processWebhookPayload(
+        buildWebhookPayload({
+          statuses: [buildReadStatus({ timestamp: String(STATUS_TIMESTAMP + 60) })],
+        })
+      )
+
+      expect(
+        mockApplyStatus.mock.calls.map(([input]) => [
+          input.providerMessageId,
+          input.status,
+          input.timestamp,
+        ])
+      ).toEqual([
+        [MESSAGE_ID, 'delivered', STATUS_TIMESTAMP],
+        [MESSAGE_ID, 'read', STATUS_TIMESTAMP + 60],
+      ])
+    })
+
+    it('hands over a sent event', async () => {
+      await recordStatusEvents(buildStatusValue({ statuses: [buildSentStatus()] }))
+
+      expect(mockApplyStatus).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'sent', timestamp: STATUS_TIMESTAMP })
+      )
+    })
+
+    it.each([
+      ['Unrecognized status', { status: 'warning' }, 'unknown_status'],
+      ['no status', { status: undefined }, 'unknown_status'],
+      ['no id', { id: undefined }, 'missing_id'],
+      ['a blank id', { id: ' ' }, 'missing_id'],
+      ['a non-numeric timestamp', { timestamp: 'soon' }, 'invalid_timestamp'],
+      ['an empty timestamp', { timestamp: '' }, 'invalid_timestamp'],
+      ['no timestamp', { timestamp: undefined }, 'invalid_timestamp'],
+    ])(
+      '%s: ignores the event, logs it without personal data and records the next one',
+      async (_case, overrides, reason) => {
+        await recordStatusEvents(
+          buildStatusValue({ statuses: [buildDeliveredStatus(overrides), buildReadStatus()] })
+        )
+
+        expect(mockApplyStatus).toHaveBeenCalledTimes(1)
+        expect(mockApplyStatus).toHaveBeenCalledWith(expect.objectContaining({ status: 'read' }))
+        expect(logSpy).toHaveBeenCalledWith(
+          '[WhatsAppStatus] Event ignored',
+          expect.objectContaining({ wpClientId: LINE_ID, reason })
+        )
+        expect(loggedText()).not.toContain(RECIPIENT)
+        expect(loggedText()).not.toContain(MESSAGE_ID)
+      }
+    )
+
+    it('ignores events of a line that is not configured', async () => {
+      await recordStatusEvents(
+        buildStatusValue({
+          metadata: { phone_number_id: '100000000000999' },
+          statuses: [buildDeliveredStatus()],
+        })
+      )
+
+      expect(mockApplyStatus).not.toHaveBeenCalled()
+    })
+
+    it('ignores statuses on a field other than messages', async () => {
+      const payload = buildWebhookPayload({ statuses: [buildDeliveredStatus()] })
+      payload.entry[0].changes[0].field = 'account_update'
+
+      await processWebhookPayload(payload)
+
+      expect(mockApplyStatus).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Failure reason is stored', () => {
+    it('Message sent outside the customer-service window: hands over code 131047 as text, title and time', async () => {
+      await processWebhookPayload(buildWebhookPayload({ statuses: [buildFailedStatus()] }))
+
+      expect(mockApplyStatus).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'failed',
+          timestamp: STATUS_TIMESTAMP,
+          errorCode: '131047',
+          errorTitle: 'Re-engagement message',
+        })
+      )
+    })
+
+    it.each([
+      ['absent', undefined],
+      ['empty', []],
+      ['a null entry', [null]],
+    ])('records a failure whose errors are %s without a reason', async (_case, errors) => {
+      await recordStatusEvents(buildStatusValue({ statuses: [buildFailedStatus({ errors })] }))
+
+      expect(mockApplyStatus).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'failed', errorCode: null, errorTitle: null })
+      )
+    })
+  })
+
+  describe('Pricing information is stored', () => {
+    it.each([
+      ['Billable service message', BILLABLE_PRICING],
+      ['Message inside the free allowance', FREE_PRICING],
+    ])('%s: hands over the pricing object unmodified', async (_case, pricing) => {
+      await processWebhookPayload(
+        buildWebhookPayload({ statuses: [buildDeliveredStatus({ pricing })] })
+      )
+
+      expect(mockApplyStatus.mock.calls[0][0].pricing).toEqual(pricing)
+    })
+
+    it.each([
+      ['Delivery pricing replaces send pricing', ['sent', 'delivered']],
+      ['Send pricing arrives after delivery pricing', ['delivered', 'sent']],
+    ])('%s: hands over each event with its own pricing', async (_case, order) => {
+      const events: Record<string, any> = {
+        sent: buildSentStatus({ pricing: FREE_PRICING }),
+        delivered: buildDeliveredStatus({ pricing: BILLABLE_PRICING }),
+      }
+
+      for (const status of order) {
+        await processWebhookPayload(buildWebhookPayload({ statuses: [events[status]] }))
+      }
+
+      expect(
+        mockApplyStatus.mock.calls.map(([input]) => [input.status, input.pricing.billable])
+      ).toEqual(order.map((status) => [status, status === 'delivered']))
+    })
+
+    it('No pricing in any event: hands over null pricing', async () => {
+      await recordStatusEvents(
+        buildStatusValue({ statuses: [buildSentStatus(), buildDeliveredStatus()] })
+      )
+
+      expect(mockApplyStatus.mock.calls.map(([input]) => input.pricing)).toEqual([null, null])
+    })
+  })
+
+  describe('Status events stay out of the conversation', () => {
+    it('Webhook with only status events: adds no message, touches no chat and sends nothing', async () => {
+      await processWebhookPayload(
+        buildWebhookPayload({
+          statuses: [
+            buildSentStatus(),
+            buildDeliveredStatus(),
+            buildReadStatus(),
+            buildFailedStatus(),
+          ],
+        })
+      )
+      await flush()
+
+      expect(mockApplyStatus).toHaveBeenCalledTimes(4)
+      expectConversationUntouched()
+    })
+  })
+
+  describe('Tracking never interferes with messaging', () => {
+    const threeEvents = () => [
+      buildDeliveredStatus({ id: 'wamid.TEST-1' }),
+      buildDeliveredStatus({ id: 'wamid.TEST-2' }),
+      buildDeliveredStatus({ id: 'wamid.TEST-3' }),
+    ]
+    const recordedIds = () => mockApplyStatus.mock.calls.map(([input]) => input.providerMessageId)
+
+    it('One bad status event among several: records the other two and logs only the message', async () => {
+      const failure = Object.assign(new Error('storage unavailable'), {
+        sql: 'INSERT secret-sql',
+        parameters: [RECIPIENT],
+      })
+      mockApplyStatus.mockRejectedValueOnce(failure)
+
+      await expect(
+        recordStatusEvents(buildStatusValue({ statuses: threeEvents() }))
+      ).resolves.toBeUndefined()
+
+      expect(recordedIds()).toEqual(['wamid.TEST-1', 'wamid.TEST-2', 'wamid.TEST-3'])
+      expect(logSpy.mock.calls).toEqual([
+        ['[WhatsAppStatus] Failed to record event', 'storage unavailable'],
+      ])
+    })
+
+    it('records the other two when the first write throws synchronously', async () => {
+      mockApplyStatus.mockImplementationOnce(() => {
+        throw new Error('sync failure')
+      })
+
+      await recordStatusEvents(buildStatusValue({ statuses: threeEvents() }))
+
+      expect(recordedIds()).toEqual(['wamid.TEST-1', 'wamid.TEST-2', 'wamid.TEST-3'])
+    })
+
+    it('records the other two when the first write never completes', async () => {
+      mockApplyStatus.mockReturnValueOnce(new Promise(() => undefined))
+
+      void recordStatusEvents(buildStatusValue({ statuses: threeEvents() }))
+      await flush()
+
+      expect(recordedIds()).toEqual(['wamid.TEST-1', 'wamid.TEST-2', 'wamid.TEST-3'])
+    })
+
+    it('records the other two when the repository cannot be resolved for the first', async () => {
+      const containerSpy = jest
+        .spyOn(Container, 'getOutboundDeliveryRepository')
+        .mockImplementationOnce(() => {
+          throw new Error('container failure')
+        })
+
+      await expect(
+        recordStatusEvents(buildStatusValue({ statuses: threeEvents() }))
+      ).resolves.toBeUndefined()
+      containerSpy.mockRestore()
+
+      expect(recordedIds()).toEqual(['wamid.TEST-2', 'wamid.TEST-3'])
+    })
+
+    it.each([
+      ['never completes', () => new Promise(() => undefined)],
+      ['fails', () => Promise.reject(new Error('storage unavailable'))],
+    ])(
+      'Record storage unavailable during a webhook: processes the inbound message when the write %s',
+      async (_case, write) => {
+        mockApplyStatus.mockImplementation(write)
+
+        await processWebhookPayload(
+          buildWebhookPayload({
+            statuses: [buildDeliveredStatus()],
+            messages: [buildInboundTextMessage()],
+          })
+        )
+
+        expect(mockApplyStatus).toHaveBeenCalledTimes(1)
+        expect(MessageRepository.addMessage).toHaveBeenCalledTimes(1)
+        expect(wpClientService.triggerEvent).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    it('records the status of a payload that also carries value.errors', async () => {
+      await processWebhookPayload(
+        buildWebhookPayload({
+          statuses: [buildFailedStatus()],
+          errors: [{ code: 131000, title: 'Something went wrong' }],
+        })
+      )
+
+      expect(mockApplyStatus).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }))
+      expect(logSpy).toHaveBeenCalledWith(
+        '[WhatsAppWebhook] Message error',
+        expect.stringContaining('131000')
+      )
+    })
+
+    it.each<[string, any]>([
+      ['a null value', null],
+      ['no statuses', {}],
+      ['statuses that are not a list', { statuses: 'delivered' }],
+      ['no metadata', { statuses: [buildDeliveredStatus()] }],
+      [
+        'a line id that cannot be converted to text',
+        { metadata: { phone_number_id: { toString: 1 } }, statuses: [buildDeliveredStatus()] },
+      ],
+      ['null and primitive events', buildStatusValue({ statuses: [null, 7, 'delivered', []] })],
+    ])('never rejects and records nothing for %s', async (_case, value) => {
+      await expect(recordStatusEvents(value)).resolves.toBeUndefined()
+
+      expect(mockApplyStatus).not.toHaveBeenCalled()
+    })
   })
 })
