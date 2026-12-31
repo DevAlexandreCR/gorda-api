@@ -13,6 +13,7 @@ import RechargeRepository from '../Repositories/RechargeRepository'
 import MonthlyPaymentRepository from '../Repositories/MonthlyPaymentRepository'
 import MonthlyPaymentSettingsRepository from '../Repositories/MonthlyPaymentSettingsRepository'
 import PaymentsAuditRepository from '../Repositories/PaymentsAuditRepository'
+import OutboundDeliveryRepository from '../Repositories/OutboundDeliveryRepository'
 
 class Container {
   private static sequelizeInstance: typeof sequelize
@@ -30,6 +31,7 @@ class Container {
   private static monthlyPaymentRepository: MonthlyPaymentRepository
   private static monthlyPaymentSettingsRepository: MonthlyPaymentSettingsRepository
   private static paymentsAuditRepository: PaymentsAuditRepository
+  private static outboundDeliveryRepository: OutboundDeliveryRepository
 
   /**
    * Get or create Sequelize instance
@@ -146,6 +148,13 @@ class Container {
       this.paymentsAuditRepository = new PaymentsAuditRepository()
     }
     return this.paymentsAuditRepository
+  }
+
+  static getOutboundDeliveryRepository(): OutboundDeliveryRepository {
+    if (!this.outboundDeliveryRepository) {
+      this.outboundDeliveryRepository = new OutboundDeliveryRepository(this.getSequelize())
+    }
+    return this.outboundDeliveryRepository
   }
 
   /**

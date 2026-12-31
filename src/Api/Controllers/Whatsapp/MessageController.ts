@@ -5,6 +5,8 @@ import { WpEvents } from '../../../Services/whatsapp/constants/WpEvents'
 import { Store } from '../../../Services/store/Store'
 import MessageRepository from '../../../Repositories/MessageRepository'
 import IgnoredInboundMessageAuditRepository from '../../../Repositories/IgnoredInboundMessageAuditRepository'
+import { ProviderDeliveryStatus } from '../../../Repositories/OutboundDeliveryRepository'
+import Container from '../../../Container/Container'
 import config from '../../../../config'
 import { MessageTypes } from '../../../Services/whatsapp/constants/MessageTypes'
 import { MessagesEnum } from '../../../Services/chatBot/MessagesEnum'
@@ -55,6 +57,13 @@ const MEDIA_INBOUND_TYPES: ReadonlySet<string> = new Set([
   MessageTypes.DOCUMENT,
 ])
 
+const PROVIDER_DELIVERY_STATUSES: ReadonlySet<string> = new Set<ProviderDeliveryStatus>([
+  'sent',
+  'delivered',
+  'read',
+  'failed',
+])
+
 export function classifyInboundType(type: string, hasText: boolean): InboundTypeClassification {
   if (hasText || PROCESSABLE_INBOUND_TYPES.has(type)) {
     return 'processable'
@@ -73,7 +82,7 @@ controller.post('/whatsapp/webhook', (req: Request, res: Response) => {
   })
 })
 
-async function processWebhookPayload(body: any): Promise<void> {
+export async function processWebhookPayload(body: any): Promise<void> {
   const entries = Array.isArray(body?.entry) ? body.entry : []
 
   for (const entry of entries) {
@@ -89,6 +98,10 @@ async function processWebhookPayload(body: any): Promise<void> {
       }
 
       const value = change.value
+      if (Array.isArray(value?.statuses) && value.statuses.length > 0) {
+        void recordStatusEvents(value)
+      }
+
       if (value?.errors) {
         console.log('[WhatsAppWebhook] Message error', JSON.stringify(value.errors))
         continue
@@ -123,6 +136,71 @@ async function processWebhookPayload(body: any): Promise<void> {
       }
     }
   }
+}
+
+// Started without await by the webhook, and app.ts exits the process on an unhandled
+// rejection: nothing here may reject, whatever the payload looks like.
+export async function recordStatusEvents(value: any): Promise<void> {
+  try {
+    const statuses = Array.isArray(value?.statuses) ? value.statuses : []
+    if (statuses.length === 0) {
+      return
+    }
+
+    const wpClient = store.wpClients[value?.metadata?.phone_number_id] ?? null
+    if (!wpClient) {
+      console.log('[WhatsAppStatus] wpClient not found')
+      return
+    }
+
+    await Promise.all(statuses.map((event: any) => recordStatusEvent(wpClient.id, event)))
+  } catch (error: any) {
+    console.log('[WhatsAppStatus] Failed to process status events', error?.message)
+  }
+}
+
+async function recordStatusEvent(wpClientId: string, event: any): Promise<void> {
+  try {
+    const timestamp = toUnixSeconds(event?.timestamp)
+    const hasId = typeof event?.id === 'string' && event.id.trim() !== ''
+    const ignoredReason = !hasId
+      ? 'missing_id'
+      : !PROVIDER_DELIVERY_STATUSES.has(event.status)
+        ? 'unknown_status'
+        : timestamp === null
+          ? 'invalid_timestamp'
+          : null
+
+    if (ignoredReason || timestamp === null) {
+      console.log('[WhatsAppStatus] Event ignored', {
+        wpClientId,
+        reason: ignoredReason,
+        status: event?.status ?? null,
+      })
+      return
+    }
+
+    const error = Array.isArray(event.errors) ? event.errors[0] : undefined
+
+    await Container.getOutboundDeliveryRepository().applyStatus({
+      wpClientId,
+      transport: WpClients.OFFICIAL,
+      providerMessageId: event.id,
+      status: event.status,
+      timestamp,
+      recipient: event.recipient_id ?? null,
+      errorCode: error?.code != null ? String(error.code) : null,
+      errorTitle: typeof error?.title === 'string' ? error.title : null,
+      pricing: event.pricing ?? null,
+    })
+  } catch (error: any) {
+    console.log('[WhatsAppStatus] Failed to record event', error?.message)
+  }
+}
+
+function toUnixSeconds(timestamp: unknown): number | null {
+  const seconds = Math.floor(Number(timestamp))
+  return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null
 }
 
 export async function processOfficialMessage(

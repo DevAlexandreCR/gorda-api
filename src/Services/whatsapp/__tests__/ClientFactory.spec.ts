@@ -2,6 +2,15 @@ import { ClientFactory } from '../ClientFactory'
 import { WpClient } from '../../../Interfaces/WpClient'
 import { WpClients } from '../constants/WPClients'
 
+jest.mock('../../../Repositories/OutboundDeliveryRepository', () => ({
+  __esModule: true,
+  default: jest.fn().mockImplementation(() => ({
+    recordAccepted: jest.fn(),
+    recordRefused: jest.fn(),
+    applyStatus: jest.fn(),
+  })),
+}))
+
 const baseWpClient: WpClient = {
   id: 'client-1',
   alias: 'Test client',
